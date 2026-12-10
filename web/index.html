@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="在浏览器中把 SVG 图稿转成刺绣针迹，预览并导出 PES 或 DST。">
+  <title>ZigZag 刺绣工作台</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./">
+      <span class="brand-mark" aria-hidden="true">Z</span>
+      <span>ZigZag <small>刺绣工作台</small></span>
+    </a>
+    <div class="top-actions">
+      <button id="sample" type="button">打开示例</button>
+      <button id="open" class="primary" type="button">导入 SVG</button>
+      <input id="file" type="file" accept=".svg,image/svg+xml" hidden>
+    </div>
+  </header>
+  <main>
+    <section class="workspace" aria-labelledby="preview-title">
+      <header class="workspace-head">
+        <div>
+          <h1 id="preview-title">针迹预览</h1>
+          <p id="filename">尚未导入图稿</p>
+        </div>
+        <span id="dimensions" class="measure" hidden></span>
+      </header>
+      <div id="board" class="board">
+        <p id="placeholder">将 SVG 拖到这里，或打开示例查看针迹。</p>
+        <img id="preview" alt="刺绣针迹预览" hidden>
+      </div>
+      <footer class="workspace-foot">
+        <p id="metrics" hidden></p>
+        <p id="status" role="status" aria-live="polite"></p>
+      </footer>
+    </section>
+    <aside aria-labelledby="settings-title">
+      <form id="settings">
+        <h2 id="settings-title">刺绣参数</h2>
+        <fieldset id="fields" disabled>
+          <label for="fabric">面料</label>
+          <select id="fabric">
+            <option value="standard">标准织物 / 斜纹布</option>
+            <option value="thin-cap">软帽 / 薄棉布</option>
+            <option value="structured-cap">硬挺帽面</option>
+            <option value="knit">针织 / 绒布</option>
+          </select>
+          <label for="object">刺绣对象</label>
+          <select id="object"></select>
+          <div class="parameter-grid">
+            <label>间距（mm）<input id="spacing" type="number" min="0.05" max="5" step="any" placeholder="自动"></label>
+            <label>针长（mm）<input id="length" type="number" min="0.3" max="12" step="any" placeholder="自动"></label>
+            <label>填针角度（°）<input id="angle" type="number" min="-360" max="360" step="any" placeholder="自动"></label>
+          </div>
+          <p class="hint">留空使用自动值。对象的针法决定适用的参数。</p>
+          <button class="apply" type="submit">更新针迹</button>
+        </fieldset>
+      </form>
+      <section class="exports" aria-labelledby="export-title">
+        <h2 id="export-title">导出</h2>
+        <div class="export-actions">
+          <button class="primary" type="button" data-format="pes" disabled>下载 PES</button>
+          <button class="primary" type="button" data-format="dst" disabled>下载 DST</button>
+        </div>
+        <button class="save" type="button" data-format="svg" disabled>保存可编辑 SVG</button>
+      </section>
+    </aside>
+  </main>
+  <noscript>请启用 JavaScript 以使用刺绣工作台。</noscript>
+</body>
+</html>

@@ -19,6 +19,9 @@ pub mod stitch;
 pub mod svg;
 pub mod trace;
 
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+mod web;
+
 use anyhow::Result;
 use std::path::Path;
 

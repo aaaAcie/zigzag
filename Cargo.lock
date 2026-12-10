@@ -5204,6 +5204,7 @@ dependencies = [
  "usvg",
  "uuid",
  "vectorcraft-trace",
+ "wasm-bindgen",
  "winresource",
 ]
 
