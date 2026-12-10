@@ -3,73 +3,123 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="在浏览器中把 SVG 图稿转成刺绣针迹，预览并导出 PES 或 DST。">
-  <title>ZigZag 刺绣工作台</title>
+  <meta name="description" content="ZigZag 网页刺绣编辑器">
+  <title>ZigZag</title>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="./">
-      <span class="brand-mark" aria-hidden="true">Z</span>
-      <span>ZigZag <small>刺绣工作台</small></span>
-    </a>
-    <div class="top-actions">
-      <button id="sample" type="button">打开示例</button>
-      <button id="open" class="primary" type="button">导入 SVG</button>
-      <input id="file" type="file" accept=".svg,image/svg+xml" hidden>
-    </div>
+  <header class="menubar">
+    <strong class="brand">ZigZag</strong>
+    <nav aria-label="主菜单">
+      <details><summary>文件</summary><div class="menu">
+        <button data-action="open">打开… <kbd>⌘O</kbd></button>
+        <button data-action="sample">打开示例</button>
+        <hr>
+        <button data-download="svg" disabled>保存 <kbd>⌘S</kbd></button>
+      </div></details>
+      <details><summary>编辑</summary><div class="menu">
+        <button data-action="undo" disabled>撤销 <kbd>⌘Z</kbd></button>
+        <button data-action="redo" disabled>重做 <kbd>⇧⌘Z</kbd></button>
+      </div></details>
+      <details><summary>对象</summary><div class="menu" id="kind-menu"></div></details>
+      <details><summary>视图</summary><div class="menu">
+        <button data-action="fit">适配画布</button>
+        <button data-action="play" disabled>播放 / 暂停 <kbd>空格</kbd></button>
+        <button data-action="grid" aria-pressed="true">网格</button>
+      </div></details>
+    </nav>
+    <input id="file" type="file" accept=".svg,image/svg+xml" hidden>
   </header>
-  <main>
-    <section class="workspace" aria-labelledby="preview-title">
-      <header class="workspace-head">
-        <div>
-          <h1 id="preview-title">针迹预览</h1>
-          <p id="filename">尚未导入图稿</p>
+
+  <div class="toolbar" aria-label="文件工具">
+    <button id="open" data-action="open">打开…</button>
+    <button id="sample" data-action="sample">打开示例</button>
+    <span class="toolbar-divider"></span>
+    <button data-action="undo" class="icon" aria-label="撤销" title="撤销" disabled>↶</button>
+    <button data-action="redo" class="icon" aria-label="重做" title="重做" disabled>↷</button>
+    <details class="export">
+      <summary class="primary">导出</summary>
+      <div class="menu" id="export-menu"><button data-download="svg" disabled>保存可编辑 SVG</button></div>
+    </details>
+  </div>
+
+  <main class="workspace">
+    <div class="tools" aria-label="画布工具">
+      <button class="icon" data-tool="select" aria-label="选择" title="选择（V）" aria-pressed="true">↖</button>
+      <button class="icon" data-tool="pan" aria-label="抓手" title="抓手（H）" aria-pressed="false">✋︎</button>
+      <hr>
+      <button class="icon" data-action="zoom-in" aria-label="放大" title="放大">+</button>
+      <button class="icon" data-action="zoom-out" aria-label="缩小" title="缩小">−</button>
+      <button class="icon" data-action="fit" aria-label="适配画布" title="适配画布">⛶</button>
+    </div>
+
+    <section class="editor" aria-label="编辑画布">
+      <div id="tabs" class="tabs" aria-label="已打开的图案"><span class="tab">未命名</span></div>
+      <div id="board" class="board" data-tool="select">
+        <canvas id="canvas" aria-label="刺绣画布"></canvas>
+        <div id="placeholder" class="placeholder">
+          <p>将 SVG 图稿拖到画布上</p>
+          <button data-action="open" class="primary">打开图稿…</button>
         </div>
-        <span id="dimensions" class="measure" hidden></span>
-      </header>
-      <div id="board" class="board">
-        <p id="placeholder">将 SVG 拖到这里，或打开示例查看针迹。</p>
-        <img id="preview" alt="刺绣针迹预览" hidden>
       </div>
-      <footer class="workspace-foot">
-        <p id="metrics" hidden></p>
-        <p id="status" role="status" aria-live="polite"></p>
-      </footer>
-    </section>
-    <aside aria-labelledby="settings-title">
-      <form id="settings">
-        <h2 id="settings-title">刺绣参数</h2>
-        <fieldset id="fields" disabled>
-          <label for="fabric">面料</label>
-          <select id="fabric">
-            <option value="standard">标准织物 / 斜纹布</option>
-            <option value="thin-cap">软帽 / 薄棉布</option>
-            <option value="structured-cap">硬挺帽面</option>
-            <option value="knit">针织 / 绒布</option>
-          </select>
-          <label for="object">刺绣对象</label>
-          <select id="object"></select>
-          <div class="parameter-grid">
-            <label>间距（mm）<input id="spacing" type="number" min="0.05" max="5" step="any" placeholder="自动"></label>
-            <label>针长（mm）<input id="length" type="number" min="0.3" max="12" step="any" placeholder="自动"></label>
-            <label>填针角度（°）<input id="angle" type="number" min="-360" max="360" step="any" placeholder="自动"></label>
-          </div>
-          <p class="hint">留空使用自动值。对象的针法决定适用的参数。</p>
-          <button class="apply" type="submit">更新针迹</button>
-        </fieldset>
-      </form>
-      <section class="exports" aria-labelledby="export-title">
-        <h2 id="export-title">导出</h2>
-        <div class="export-actions">
-          <button class="primary" type="button" data-format="pes" disabled>下载 PES</button>
-          <button class="primary" type="button" data-format="dst" disabled>下载 DST</button>
+      <div class="playback" aria-label="模拟走针">
+        <button id="play" data-action="play" aria-label="播放" title="播放（空格）" disabled>▶</button>
+        <input id="progress" type="range" min="0" value="0" max="1" aria-label="针迹进度" disabled>
+        <output id="position" for="progress">0 / 0</output>
+        <select id="speed" aria-label="播放速度">
+          <option value="100">0.25×</option><option value="400" selected>1×</option>
+          <option value="1600">4×</option><option value="6400">16×</option>
+        </select>
+        <div class="views" aria-label="预览模式">
+          <button data-view="thread" aria-pressed="true">线迹质感</button>
+          <button data-view="finished" aria-pressed="false">成品预览</button>
+          <button data-view="lines" aria-pressed="false">针迹线</button>
         </div>
-        <button class="save" type="button" data-format="svg" disabled>保存可编辑 SVG</button>
-      </section>
+      </div>
+    </section>
+
+    <aside class="inspector" aria-label="编辑面板">
+      <details open class="panel">
+        <summary>图层</summary>
+        <div id="layers" class="layers" aria-label="图层"><p>尚未打开图案</p></div>
+      </details>
+      <details open class="panel">
+        <summary>针迹</summary>
+        <p id="selection-note" class="panel-note">未选择对象</p>
+        <form id="stitch-panel" hidden>
+          <fieldset id="stitch-fields">
+            <label class="field">针法<select id="kind"><option value="">自动</option></select></label>
+            <label class="field">绣线颜色<input id="color" type="color"></label>
+            <label class="field">间距（mm）<input id="spacing" type="number" min="0.05" max="5" step="any" placeholder="自动"></label>
+            <label class="field">针迹长度（mm）<input id="length" type="number" min="0.3" max="12" step="any" placeholder="自动"></label>
+            <label class="field">填针角度（°）<input id="angle" type="number" min="-360" max="360" step="any" placeholder="自动"></label>
+            <label class="field">底针<select id="underlay"><option value="">自动</option><option value="yes">开启</option><option value="no">关闭</option></select></label>
+          </fieldset>
+        </form>
+      </details>
+      <details class="panel">
+        <summary>绣线</summary>
+        <ol id="threads" class="threads"><li>尚无色段</li></ol>
+      </details>
+      <details open class="panel">
+        <summary>文档</summary>
+        <form id="document-panel">
+          <fieldset id="document-fields" disabled>
+            <label class="field">机型<select id="machine"><option value="">未指定</option></select></label>
+            <label class="field">绣框<select id="hoop"></select></label>
+            <label class="field">面料<select id="fabric"></select></label>
+            <label class="check"><input id="removeOverlaps" type="checkbox"> 移除重叠</label>
+          </fieldset>
+        </form>
+      </details>
     </aside>
   </main>
-  <noscript>请启用 JavaScript 以使用刺绣工作台。</noscript>
+  <footer class="statusbar">
+    <span id="status" role="status" aria-live="polite"></span>
+    <span id="dimensions"></span>
+    <span id="metrics"></span>
+  </footer>
+  <noscript>请启用 JavaScript 以使用 ZigZag。</noscript>
 </body>
 </html>

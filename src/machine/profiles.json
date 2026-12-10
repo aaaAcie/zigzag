@@ -11,6 +11,17 @@
       "tested": true
     },
     {
+      "id": "brother-m370m",
+      "name": "Brother M370M",
+      "hoops": ["100x100"],
+      "default_hoop": "100x100",
+      "format": "pes",
+      "min_stitch_mm": 0.3,
+      "lock": "triangle:0.5:3",
+      "source": "Brother Innov-is M370 / M370M (100 × 100 mm hoop, PES format).",
+      "tested": false
+    },
+    {
       "id": "brother-4x4",
       "name": "Brother 4×4 (PE545, SE600 class)",
       "hoops": ["100x100"],

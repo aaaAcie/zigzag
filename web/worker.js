@@ -1,7 +1,8 @@
-import init, { WebDesign } from "./pkg/zigzag.js";
+import init, {WebDesign, editor_options} from "./pkg/zigzag.js";
 
 let ready;
 let current;
+let options;
 
 self.onmessage = async ({data}) => {
   try {
@@ -14,8 +15,8 @@ self.onmessage = async ({data}) => {
       const next = new WebDesign(data.svg, data.name, JSON.stringify(data.edits));
       try {
         const result = {
-          summary: JSON.parse(next.summary()),
-          preview: next.preview(),
+          scene: JSON.parse(next.scene()),
+          options: options ??= JSON.parse(editor_options()),
         };
         current?.free();
         current = next;
