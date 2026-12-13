@@ -21,8 +21,55 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Trace a raster into editable source SVG paths (unlike `convert -o svg`, which writes a stitch preview).
+    Trace {
+        input: PathBuf,
+        #[arg(short, long = "out", required = true)]
+        out: PathBuf,
+        #[arg(long, default_value_t = 6, value_parser = clap::value_parser!(u32).range(2..=10))]
+        colors: u32,
+        #[arg(long, default_value_t = 80.0)]
+        width: f64,
+        /// Merge foreground details smaller than this area across the trace.
+        #[arg(long, default_value_t = 1.0)]
+        speckle: f64,
+        /// Preserve finer region boundaries at higher values (0–100).
+        #[arg(long, default_value_t = 60.0)]
+        detail: f64,
+        /// JSON with source-pixel mask corrections and optional main-vein points.
+        #[arg(long)]
+        guides: Option<PathBuf>,
+        /// Save editable guidance, including a proposed axis if none was supplied.
+        #[arg(long)]
+        write_guides: Option<PathBuf>,
+        /// Write an inspection PNG of the corrected foreground on the source.
+        #[arg(long)]
+        mask_overlay: Option<PathBuf>,
+        /// Write an inspection PNG of the axis and directions measured from the source.
+        #[arg(long)]
+        direction_overlay: Option<PathBuf>,
+        /// Assign stitches from the automatically measured direction and axis.
+        #[arg(long)]
+        directional: bool,
+        /// Use contour fills, satin borders and satin for a detected main ridge.
+        #[arg(long, requires = "directional")]
+        contour: bool,
+        /// First-principles MAT + ETF layered embroidery (wide Tatami + narrow Satin + fine Triple-Run).
+        #[arg(long)]
+        layered: bool,
+        /// Directionality-aware streamline needle-painting (Liu et al. 2023 ETF streamlines).
+        #[arg(long)]
+        streamline: bool,
+        /// Contrast-aware speckle cleanup preset: preserve_fine, balanced, or simplify_speckles.
+        #[arg(long, default_value = "balanced")]
+        cleanup: String,
+        /// Compare safer short-stitch and color-aware travel settings for the generated design.
+        #[arg(long, requires = "directional")]
+        optimize_routes: bool,
+    },
     /// Convert an SVG (or a PNG, JPEG, WebP, GIF, BMP or TIFF logo, traced first). Output format comes from each file extension:
-    /// .pes .dst .exp .jef .vp3 .pec .pen (Skitch stream), .svg or .png (stitch preview), .html (worksheet).
+    /// .pes .dst .exp .jef .vp3 .pec .pen (Skitch stream), .emb (Wilcom),
+    /// .svg or .png (stitch preview), .html (worksheet).
     Convert {
         input: PathBuf,
         #[arg(short, long = "out", required = true)]
@@ -122,9 +169,120 @@ struct SettingsArgs {
     /// value, or the option again: --set "pc=0.3 ul=center".
     #[arg(long = "set", value_name = "SETTINGS")]
     set: Vec<String>,
+    /// Try experimental graph routing on a named SVG fill object. Repeat for multiple objects.
+    #[arg(long, value_name = "SVG_ID")]
+    fill_graph: Vec<String>,
+    /// Try graph routing on every tatami fill object in the design.
+    #[arg(long, conflicts_with = "fill_graph")]
+    fill_graph_all: bool,
+    /// Compare fill orders and repair cuts within and between fills.
+    #[arg(long, requires = "fill_graph_all")]
+    region_route: bool,
+    /// Try CP-SAT on all eligible fills with remaining trims. Supply a Python environment with OR-Tools.
+    #[arg(long, requires = "region_route", value_name = "PYTHON")]
+    postman_python: Option<PathBuf>,
+    /// Allow returning along same-thread stitches and their intersections, with this connection limit in mm.
+    #[arg(long, requires = "region_route", value_name = "MM")]
+    extra_running_mm: Option<f64>,
 }
 
 impl SettingsArgs {
+    fn plan(&self, doc: &Document) -> Result<Design> {
+        if self.fill_graph.is_empty() && !self.fill_graph_all {
+            return Ok(doc.plan());
+        }
+        let fill_ids: Vec<_> = doc
+            .shapes
+            .iter()
+            .filter(|s| {
+                matches!(s.geometry, zigzag::svg::Geometry::Fill { .. })
+                    && s.params.kind.unwrap_or(zigzag::params::Kind::Fill)
+                        == zigzag::params::Kind::Fill
+                    && !s.params.hidden()
+            })
+            .map(|s| s.id.clone())
+            .collect();
+        for id in &self.fill_graph {
+            if !fill_ids.contains(id) {
+                bail!("no tatami fill object with SVG ID {id:?}");
+            }
+        }
+        let requested = if self.fill_graph_all {
+            fill_ids
+        } else {
+            self.fill_graph.clone()
+        };
+        let mut options = doc.plan_options();
+        options.fill_graph_objects.clone_from(&requested);
+        options.record_fill_routes = self.region_route;
+        if let Some(python) = &self.postman_python {
+            let status = std::process::Command::new(python)
+                .args(["-c", "from ortools.sat.python import cp_model"])
+                .status()
+                .with_context(|| format!("could not start Python at {}", python.display()))?;
+            if !status.success() {
+                bail!("{} needs the Python ortools package", python.display());
+            }
+            options.postman_python.clone_from(&self.postman_python);
+            options.postman_budget_ms = Some(std::sync::Arc::new(
+                std::sync::atomic::AtomicU64::new(15_000),
+            ));
+        }
+        let plan = if self.fill_graph_all {
+            let (plan, kept) = zigzag::design::guarded_fill_graph(&doc.name, &doc.shapes, &options);
+            for id in requested.iter().filter(|id| !kept.contains(id)) {
+                eprintln!("fill graph {id}: using original routing after plan comparison");
+            }
+            if self.region_route {
+                options.fill_graph_objects.clone_from(&kept);
+                if let Some(mm) = self.extra_running_mm {
+                    if !mm.is_finite() || mm <= 0.0 || !(mm * 10.0).is_finite() {
+                        bail!("--extra-running-mm must be a finite positive distance");
+                    }
+                    options.retrace_limit = mm * 10.0;
+                }
+                let before = plan.trim_count();
+                let within_before: usize = plan.internal_trim_counts().iter().sum();
+                let plan =
+                    zigzag::design::optimize_region_order(&doc.name, &doc.shapes, &options, plan);
+                let after = plan.trim_count();
+                let within_after: usize = plan.internal_trim_counts().iter().sum();
+                eprintln!(
+                    "region route: {before} → {after} trims (within objects: {within_before} → \
+                     {within_after}, between objects: {} → {})",
+                    before - within_before,
+                    after - within_after
+                );
+                if self.extra_running_mm.is_some() {
+                    eprintln!(
+                        "extra running over existing stitches: {:.1} mm",
+                        plan.retraced_mm
+                    );
+                    eprintln!(
+                        "connections using the stitched graph: {}",
+                        plan.network_retraces
+                    );
+                    eprintln!("changed fill entries: {}", plan.reconnected_entries);
+                }
+                plan
+            } else {
+                plan
+            }
+        } else {
+            zigzag::design::plan(&doc.name, &doc.shapes, &options)
+        };
+        let within = plan.internal_trim_counts();
+        for (i, shape) in doc.shapes.iter().enumerate() {
+            if requested.contains(&shape.id) && shape.part == zigzag::svg::Part::Fill {
+                eprintln!(
+                    "fill graph {}: {} trims within the object",
+                    shape.id, within[i]
+                );
+            }
+        }
+        Ok(plan)
+    }
+
     fn open(&self, input: &Path) -> Result<Document> {
         let mut doc = Document::open(input)?;
         if let Some(f) = &self.fabric {
@@ -217,6 +375,81 @@ enum SkitchCmd {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::Trace {
+            input,
+            out,
+            colors,
+            width,
+            speckle,
+            detail,
+            guides,
+            write_guides,
+            mask_overlay,
+            direction_overlay,
+            directional,
+            contour,
+            layered,
+            streamline,
+            cleanup,
+            optimize_routes,
+        } => {
+            let bytes = std::fs::read(&input)?;
+            let image = zigzag::trace::Image::decode(&bytes)?;
+            let cleanup_level = zigzag::trace::CleanupLevel::from_str_loose(&cleanup)
+                .ok_or_else(|| anyhow::anyhow!("unknown --cleanup '{cleanup}' (use preserve_fine, balanced, or simplify_speckles)"))?;
+            let opts = zigzag::trace::TraceOptions {
+                mode: if streamline {
+                    zigzag::trace::TraceMode::Streamline
+                } else if layered {
+                    zigzag::trace::TraceMode::Layered
+                } else if contour {
+                    zigzag::trace::TraceMode::Contour
+                } else if directional {
+                    zigzag::trace::TraceMode::Directional
+                } else {
+                    zigzag::trace::TraceMode::Regions
+                },
+                colors,
+                width_mm: width,
+                speckle_mm: speckle,
+                cleanup: cleanup_level,
+                detail,
+                ..Default::default()
+            };
+            use zigzag::digitizing::guides::Guides;
+            let guidance = match guides {
+                Some(path) => Guides::from_json(&std::fs::read(&path)?, image.size())?,
+                None => Guides::default(),
+            };
+            let (traced, model, guidance) = zigzag::trace::trace_regions(&image, &opts, guidance)?;
+            let guidance = if write_guides.is_some() || direction_overlay.is_some() {
+                guidance.with_axis(&model, image.rgba())
+            } else {
+                guidance
+            };
+            if let Some(path) = write_guides {
+                std::fs::write(path, guidance.to_json(image.size())?)?;
+            }
+            if let Some(path) = mask_overlay {
+                std::fs::write(path, guidance.overlay_png(&model, image.rgba(), false)?)?;
+            }
+            if let Some(path) = direction_overlay {
+                std::fs::write(path, guidance.overlay_png(&model, image.rgba(), true)?)?;
+            }
+            let svg = if optimize_routes {
+                zigzag::digitizing::quality::optimize_routes(&traced.svg, &model)?
+            } else {
+                traced.svg
+            };
+            std::fs::write(&out, svg)?;
+            eprintln!(
+                "wrote {} ({} connected regions, {} lines, {} colors)",
+                out.display(),
+                traced.shapes,
+                traced.lines,
+                traced.colors.len()
+            );
+        }
         Cmd::Convert {
             input,
             out,
@@ -239,7 +472,7 @@ fn main() -> Result<()> {
             }
             let hoop = hoop.unwrap_or(doc.settings.hoop);
             let t_load = t0.elapsed();
-            let d = doc.plan();
+            let d = settings.plan(&doc)?;
             let t_plan = t0.elapsed() - t_load;
             for path in &out {
                 write_output(&doc, &d, path, hoop)?;
@@ -262,7 +495,7 @@ fn main() -> Result<()> {
         }
         Cmd::Info { input, settings } => {
             let doc = settings.open(&input)?;
-            let d = doc.plan();
+            let d = settings.plan(&doc)?;
             eprintln!(
                 "fabric: {}{}{}{}",
                 doc.settings.fabric().name,
@@ -355,6 +588,11 @@ fn write_output(doc: &Document, d: &Design, path: &Path, hoop: (f64, f64)) -> Re
         .unwrap_or("")
         .to_ascii_lowercase();
     let bytes = match ext.as_str() {
+        "emb" => {
+            zigzag::wilcom::EmbExport::new(d, &doc.settings.export_options(), path)?.run()?;
+            eprintln!("wrote {}", path.display());
+            return Ok(());
+        }
         "html" => {
             let info = zigzag::formats::worksheet::WorksheetInfo {
                 title: doc.name.clone(),
@@ -378,7 +616,7 @@ fn write_output(doc: &Document, d: &Design, path: &Path, hoop: (f64, f64)) -> Re
         "svg" => preview::write_svg(d, &preview::PreviewOptions { hoop_mm: Some(hoop), ..Default::default() }).into_bytes(),
         "png" => preview::render_png(d, &preview::PreviewOptions { hoop_mm: Some(hoop), ..Default::default() }, 1200)?,
         other => zigzag::formats::write_format_with(d, other, &doc.settings.export_options())
-            .map_err(|_| anyhow::anyhow!("unknown output format '.{other}' (use .pes .dst .exp .jef .vp3 .pec .pen .svg .png, or .html for a worksheet)"))?,
+            .map_err(|_| anyhow::anyhow!("unknown output format '.{other}' (use .pes .dst .exp .jef .vp3 .pec .pen .emb .svg .png, or .html for a worksheet)"))?,
     };
     std::fs::write(path, bytes)?;
     eprintln!("wrote {}", path.display());
@@ -597,13 +835,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn machine_lines_says_nothing_extra_for_a_plain_profile() {
+    fn machine_lines_shows_the_minimum_for_a_plain_profile() {
         let p = zigzag::machine::profile::builtin_named("brother-4x4").unwrap();
         let s = machine_lines(p);
         assert!(s.contains("brother-4x4"));
         assert!(s.contains("hoops 100x100 mm"));
         assert!(s.contains("; reads .pes"));
-        assert!(!s.contains("min stitch"));
+        assert!(s.contains("; min stitch 0.3 mm"), "{s}");
         assert!(!s.contains("lock"));
         assert!(!s.contains("sends over"));
         assert!(!s.contains("sewn from ZigZag"));
@@ -611,11 +849,9 @@ mod tests {
 
     #[test]
     fn machine_lines_says_what_the_machine_changes() {
-        // Drops stitches under 0.4 mm (see profiles.json): worth knowing
-        // before `--machine melco-summit` quietly merges short stitches.
         let p = zigzag::machine::profile::builtin_named("melco-summit").unwrap();
         let s = machine_lines(p);
-        assert!(s.contains("; min stitch 0.4 mm"), "{s}");
+        assert!(s.contains("; min stitch 0.3 mm"), "{s}");
         assert!(!s.contains("; lock"), "{s}");
         assert!(!s.contains("sends over"), "{s}");
     }

@@ -234,7 +234,7 @@ impl Studio {
     fn mcp_body(&mut self, ui: &mut egui::Ui, state: State) {
         let p = pal_ui(ui);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("MCP Server").strong().size(13.0));
+            ui.label(egui::RichText::new(crate::locale::tr("MCP Server").into_owned()).strong().size(13.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (text, color) = match state {
                     State::Off => ("Off", p.secondary),
@@ -263,7 +263,7 @@ impl Studio {
                     );
                 }
                 None => {
-                    ui.label(egui::RichText::new("The MCP server is off.").size(12.0));
+                    ui.label(egui::RichText::new(crate::locale::tr("The MCP server is off.").into_owned()).size(12.0));
                     caption(
                         ui,
                         "The studio was started with --no-mcp. Start it without that to let \
@@ -295,7 +295,7 @@ impl Studio {
         );
 
         section_break(ui);
-        ui.label(egui::RichText::new("Connect").strong().size(12.0));
+        ui.label(egui::RichText::new(crate::locale::tr("Connect").into_owned()).strong().size(12.0));
         ui.add_space(space::XS);
         let claude = format!("claude mcp add --transport http zigzag {url}");
         copy_block(ui, "Claude Code", &claude);
@@ -315,7 +315,7 @@ impl Studio {
 
         section_break(ui);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Clients").strong().size(12.0));
+            ui.label(egui::RichText::new(crate::locale::tr("Clients").into_owned()).strong().size(12.0));
             if let Some(t) = activity.last_request {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     caption(ui, format!("last heard {}", ago(t)));
@@ -352,7 +352,7 @@ impl Studio {
 
         section_break(ui);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Activity").strong().size(12.0));
+            ui.label(egui::RichText::new(crate::locale::tr("Activity").into_owned()).strong().size(12.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let calls = self.mcp_ui.total;
                 let mut s = format!(
@@ -397,8 +397,8 @@ impl Studio {
         ui.horizontal(|ui| {
             let file = self.agent_log.file().map(std::path::Path::to_path_buf);
             if ui
-                .add_enabled(file.is_some(), egui::Button::new("Show Log").small())
-                .on_hover_text("Every tool call agents have made: when, which tool, what it was asked and what it answered. Kept on this computer.")
+                .add_enabled(file.is_some(), egui::Button::new(crate::locale::tr("Show Log").into_owned()).small())
+                .on_hover_text(crate::locale::tr("Every tool call agents have made: when, which tool, what it was asked and what it answered. Kept on this computer.").into_owned())
                 .on_disabled_hover_text(if self.prefs.agent_log {
                     "Nothing has been logged yet."
                 } else {
@@ -436,7 +436,7 @@ fn copy_row(ui: &mut egui::Ui, label: &str, value: &str) {
         caption(ui, label);
         ui.label(egui::RichText::new(value).size(12.0).monospace());
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Copy").clicked() {
+            if ui.small_button(crate::locale::tr("Copy").into_owned()).clicked() {
                 ui.ctx().copy_text(value.to_string());
             }
         });
@@ -517,7 +517,7 @@ mod tests {
             .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
         h.run_steps(3);
         assert_eq!(h.state().mcp_state(), State::Busy, "calls just now");
-        h.get_by_label("MCP status").click();
+        h.get_by_label(crate::locale::tr("MCP status").as_ref()).click();
         h.run_steps(3);
         assert!(h.query_by_label(&url).is_some(), "the address");
         assert!(
@@ -525,9 +525,9 @@ mod tests {
                 .is_some(),
             "how to add it to Claude Code"
         );
-        assert!(h.query_by_label("get_design").is_some());
+        assert!(h.query_by_label(crate::locale::tr("get_design").as_ref()).is_some());
         assert!(
-            h.query_by_label("set_object").is_some(),
+            h.query_by_label(crate::locale::tr("set_object").as_ref()).is_some(),
             "the failed one too"
         );
         assert!(h.query_by_label_contains("2 calls").is_some(), "the counts");
@@ -557,7 +557,7 @@ mod tests {
             .with_size(Vec2::new(1400.0, 900.0))
             .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
         h.run_steps(2);
-        h.get_by_label("MCP status").click();
+        h.get_by_label(crate::locale::tr("MCP status").as_ref()).click();
         h.run_steps(3);
         assert!(
             h.query_by_label_contains("Couldn't start on port 7878")

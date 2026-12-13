@@ -794,7 +794,7 @@ fn choices_card(ui: &mut egui::Ui, e: &mut Entry, busy: bool) -> bool {
                                         .corner_radius(8)
                                         .min_size(Vec2::new(0.0, 30.0)),
                                     );
-                                    b.on_disabled_hover_text("Once the agent is done").clicked()
+                                    b.on_disabled_hover_text(crate::locale::tr("Once the agent is done").into_owned()).clicked()
                                 };
                             let yes = choices[0].label.clone();
                             if button(ui, &yes, p.text, p.dock) {
@@ -920,7 +920,7 @@ fn choices_card(ui: &mut egui::Ui, e: &mut Entry, busy: bool) -> bool {
                 }
                 // A click is the choice: made at once.
                 if open && busy {
-                    row.on_hover_text("Once the agent is done");
+                    row.on_hover_text(crate::locale::tr("Once the agent is done").into_owned());
                 } else if open
                     && row
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -3418,7 +3418,7 @@ impl Studio {
                                 )
                                 .frame(false),
                             )
-                            .on_hover_text("Open it, to read it or carry on")
+                            .on_hover_text(crate::locale::tr("Open it, to read it or carry on").into_owned())
                             .clicked()
                         {
                             open_earlier = Some(m.id.clone());
@@ -3461,7 +3461,7 @@ impl Studio {
                                     )
                                     .frame(false),
                                 )
-                                .on_hover_text("Show the whole chat")
+                                .on_hover_text(crate::locale::tr("Show the whole chat").into_owned())
                                 .clicked()
                             {
                                 a.show_earlier = true;
@@ -3681,7 +3681,7 @@ impl Studio {
                                 if xr.hovered() { p.text } else { p.secondary },
                             );
                             icons::paint(ui.painter(), x.shrink(4.0), Icon::Close, p.dock);
-                            if xr.on_hover_text("Remove image").clicked() {
+                            if xr.on_hover_text(crate::locale::tr("Remove image").into_owned()).clicked() {
                                 gone = Some(k);
                             }
                         }
@@ -3714,7 +3714,7 @@ impl Studio {
                             // (One hint, working or not: a longer one wrapped
                             // to two lines, and the box jumped when typed in.)
                             .hint_text(
-                                egui::RichText::new("Describe a design, or a change…")
+                                egui::RichText::new(crate::locale::tr("Describe a design, or a change…").into_owned())
                                     .color(crate::review::hint_color(p)),
                             )
                             // (Enter sends, below; Shift-Enter is the
@@ -3728,7 +3728,7 @@ impl Studio {
                         egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Prompt")
                     });
                     field_rect = Some(r.rect);
-                    let r = r.on_hover_text("Enter sends · Shift-Enter for a new line");
+                    let r = r.on_hover_text(crate::locale::tr("Enter sends · Shift-Enter for a new line").into_owned());
                     if a.focus {
                         r.request_focus();
                         a.focus = false;
@@ -3743,7 +3743,7 @@ impl Studio {
                     let running = a.running();
                     // Beside Send: pin comments on the canvas.
                     if crate::review::annotate_button(ui, annotating)
-                        .on_hover_text("Annotate: click the canvas to pin a comment for the agent, or drag a box round an area (N)")
+                        .on_hover_text(crate::locale::tr("Annotate: click the canvas to pin a comment for the agent, or drag a box round an area (N)").into_owned())
                         .clicked()
                     {
                         annotate = true;
@@ -4001,7 +4001,7 @@ fn queued_box(ui: &mut egui::Ui, queued: &mut Vec<String>, p: &crate::theme::Pal
             );
             icons::paint(&painter, x.shrink(4.5), Icon::Close, p.desk);
         }
-        if over && xr.on_hover_text("Don't send this").clicked() {
+        if over && xr.on_hover_text(crate::locale::tr("Don't send this").into_owned()).clicked() {
             gone = Some(k);
         }
         let sr = ui.interact(send, ui.make_persistent_id(("queued-send", k)), Sense::click());
@@ -4014,7 +4014,7 @@ fn queued_box(ui: &mut egui::Ui, queued: &mut Vec<String>, p: &crate::theme::Pal
             );
             icons::paint(&painter, send.shrink(3.5), Icon::ArrowUp, p.desk);
         }
-        if over && sr.on_hover_text("Send now: stops what it's doing").clicked() {
+        if over && sr.on_hover_text(crate::locale::tr("Send now: stops what it's doing").into_owned()).clicked() {
             now = Some(k);
         }
         y += ROW_H;
@@ -4546,7 +4546,7 @@ fn guide_row(ui: &mut egui::Ui) {
                     // (Not selectable: a click anywhere is the row's.)
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new("New to AI assistants?")
+                            egui::RichText::new(crate::locale::tr("New to AI assistants?").into_owned())
                                 .size(PANEL_PT)
                                 .strong()
                                 .color(p.text),
@@ -4555,7 +4555,7 @@ fn guide_row(ui: &mut egui::Ui) {
                     );
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new("Read the guide to get started")
+                            egui::RichText::new(crate::locale::tr("Read the guide to get started").into_owned())
                                 .size(PANEL_PT)
                                 .color(p.text),
                         )
@@ -4633,7 +4633,7 @@ fn install_steps(ui: &mut egui::Ui, a: &mut AgentState) {
     }
     // Doing it by hand: each one's commands.
     egui::CollapsingHeader::new(
-        egui::RichText::new("Install from a terminal instead")
+        egui::RichText::new(crate::locale::tr("Install from a terminal instead").into_owned())
             .size(PANEL_PT)
             .color(p.tertiary),
     )
@@ -4656,7 +4656,7 @@ fn install_steps(ui: &mut egui::Ui, a: &mut AgentState) {
         }
         ui.add_space(space::XS);
         if card_button(ui, "Check Again")
-            .on_hover_text("Look for them again, after installing one")
+            .on_hover_text(crate::locale::tr("Look for them again, after installing one").into_owned())
             .clicked()
         {
             a.check_again();
@@ -4785,7 +4785,7 @@ fn sign_in_steps(ui: &mut egui::Ui, a: &mut AgentState) {
             ui.spacing_mut().item_spacing.x = space::M + space::XS;
             if let Some(url) = url
                 && text_link(ui, "Open sign-in page", p.accent)
-                    .on_hover_text("If your browser didn't open, or you closed it")
+                    .on_hover_text(crate::locale::tr("If your browser didn't open, or you closed it").into_owned())
                     .clicked()
             {
                 open_web(&ctx, &url);
@@ -5087,23 +5087,23 @@ mod tests {
         }
         h.run_steps(4);
         assert!(
-            h.query_by_label("2 earlier turns").is_some(),
+            h.query_by_label(crate::locale::tr("2 earlier turns").as_ref()).is_some(),
             "the first two fold"
         );
         assert!(
-            h.query_by_label("answer 1").is_none(),
+            h.query_by_label(crate::locale::tr("answer 1").as_ref()).is_none(),
             "and aren't laid out"
         );
-        assert!(h.query_by_label("answer 5").is_some());
-        h.get_by_label("2 earlier turns").click();
+        assert!(h.query_by_label(crate::locale::tr("answer 5").as_ref()).is_some());
+        h.get_by_label(crate::locale::tr("2 earlier turns").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().agent.show_earlier);
-        assert!(h.query_by_label("answer 1").is_some());
+        assert!(h.query_by_label(crate::locale::tr("answer 1").as_ref()).is_some());
         // The clock: no kept chats for this design (none are kept in tests).
-        h.get_by_label("Chat History").click();
+        h.get_by_label(crate::locale::tr("Chat History").as_ref()).click();
         h.run_steps(3);
         assert!(
-            h.query_by_label("No earlier chats about this design yet.")
+            h.query_by_label(crate::locale::tr("No earlier chats about this design yet.").as_ref())
                 .is_some()
         );
     }
@@ -5126,7 +5126,7 @@ mod tests {
         assert!(h.state().agent.attach[0].exists(), "kept as a file");
         let shapes = h.state().doc.shapes.len();
         // Its × takes it off.
-        h.get_by_label("Remove Image").click();
+        h.get_by_label(crate::locale::tr("Remove Image").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().agent.attach.is_empty());
         // Dropped on the panel: attached, not opened as a design.
@@ -5250,26 +5250,26 @@ mod tests {
         assert!(!h.state_mut().run_mcp_call("offer_choices", &offer).is_error);
         h.run_steps(3);
         assert!(
-            h.query_by_label("Which should I do?").is_some(),
+            h.query_by_label(crate::locale::tr("Which should I do?").as_ref()).is_some(),
             "its question"
         );
         assert!(
-            h.query_by_label("Keep it as it is").is_some(),
+            h.query_by_label(crate::locale::tr("Keep it as it is").as_ref()).is_some(),
             "always a way out"
         );
         assert!(
-            h.query_by_label("Apply").is_none(),
+            h.query_by_label(crate::locale::tr("Apply").as_ref()).is_none(),
             "no button: a click is the choice"
         );
         let undo = h.state().undo.len();
         // One click on an option makes it, as one undo step.
-        h.get_by_label("Travel over fills").click();
+        h.get_by_label(crate::locale::tr("Travel over fills").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().doc.settings.over_sewn, "made");
         assert_eq!(h.state().undo.len(), undo + 1);
         // The card is closed: another click makes nothing.
         let sun = h.state().names.iter().position(|n| n == "sun").unwrap();
-        h.get_by_label("Sun as satin").click();
+        h.get_by_label(crate::locale::tr("Sun as satin").as_ref()).click();
         h.run_steps(3);
         assert_ne!(
             h.state().doc.shapes[sun].params.kind,
@@ -5281,7 +5281,7 @@ mod tests {
         h.run_steps(3);
         let before = h.state().doc.to_svg().unwrap();
         // (The new card's: the first card's is closed.)
-        h.get_all_by_label("Keep it as it is")
+        h.get_all_by_label(crate::locale::tr("Keep it as it is").as_ref())
             .last()
             .unwrap()
             .click();
@@ -5337,7 +5337,7 @@ mod tests {
         // Doing them all makes both, as one undo step.
         h.run_steps(3);
         let undo = h.state().undo.len();
-        h.get_all_by_label("Do all of these")
+        h.get_all_by_label(crate::locale::tr("Do all of these").as_ref())
             .last()
             .unwrap()
             .click();
@@ -5380,24 +5380,24 @@ mod tests {
                 "steps": [{ "tool": "set_document", "arguments": { "over_sewn": true } }] }] });
         assert!(!h.state_mut().run_mcp_call("offer_choices", &one).is_error);
         h.run_steps(3);
-        assert!(h.query_by_label("Not now").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Not now").as_ref()).is_some());
         assert!(
-            h.query_by_label("Do all of these").is_none(),
+            h.query_by_label(crate::locale::tr("Do all of these").as_ref()).is_none(),
             "one change: nothing to do all of"
         );
-        h.get_by_label("Yes, do it").click();
+        h.get_by_label(crate::locale::tr("Yes, do it").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().doc.settings.over_sewn);
-        assert!(h.query_by_label("Done: Yes, do it.").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Done: Yes, do it.").as_ref()).is_some());
         // Not now: nothing changes.
         let off = json!({ "title": "t", "question": "Stitch across tiny gaps?",
             "choices": [{ "label": "Stitch across", "steps": [{ "tool": "set_document", "arguments": { "connect_mm": 3 } }] }] });
         assert!(!h.state_mut().run_mcp_call("offer_choices", &off).is_error);
         h.run_steps(3);
-        h.get_by_label("Not now").click();
+        h.get_by_label(crate::locale::tr("Not now").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().doc.settings.connect_mm, 0.0);
-        assert!(h.query_by_label("Kept it as it is.").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Kept it as it is.").as_ref()).is_some());
     }
 
     #[test]
@@ -5411,7 +5411,7 @@ mod tests {
         h.state_mut().agent.start_fake_run();
         h.state_mut().agent.started = Some(Instant::now());
         h.run_steps(2);
-        h.get_by_label("Stop").click();
+        h.get_by_label(crate::locale::tr("Stop").as_ref()).click();
         h.run_steps(2);
         assert!(
             h.state().agent.running(),
@@ -5419,7 +5419,7 @@ mod tests {
         );
         h.state_mut().agent.started = Some(Instant::now() - Duration::from_secs(2));
         h.run_steps(1);
-        h.get_by_label("Stop").click();
+        h.get_by_label(crate::locale::tr("Stop").as_ref()).click();
         h.run_steps(2);
         assert!(!h.state().agent.running(), "a Stop later on stops");
     }
@@ -5434,11 +5434,11 @@ mod tests {
         h.state_mut().agent.start_fake_run();
         h.state_mut().agent.focus = true;
         h.run_steps(4);
-        let empty = h.get_by_label("Prompt").rect().height();
+        let empty = h.get_by_label(crate::locale::tr("Prompt").as_ref()).rect().height();
         let chrome = h.state().agent.chrome_h;
-        h.get_by_label("Prompt").type_text("and");
+        h.get_by_label(crate::locale::tr("Prompt").as_ref()).type_text("and");
         h.run_steps(2);
-        assert_eq!(h.get_by_label("Prompt").rect().height(), empty);
+        assert_eq!(h.get_by_label(crate::locale::tr("Prompt").as_ref()).rect().height(), empty);
         assert_eq!(h.state().agent.chrome_h, chrome);
         h.state_mut().agent.stop();
     }
@@ -5453,11 +5453,11 @@ mod tests {
         h.state_mut().dock.reveal(PanelId::Agent);
         h.state_mut().agent.focus = true;
         h.run_steps(4);
-        h.get_by_label("Prompt").type_text("a star");
+        h.get_by_label(crate::locale::tr("Prompt").as_ref()).type_text("a star");
         h.run_steps(2);
         h.key_press_modifiers(egui::Modifiers::SHIFT, Key::Enter);
         h.run_steps(2);
-        h.get_by_label("Prompt").type_text("in gold");
+        h.get_by_label(crate::locale::tr("Prompt").as_ref()).type_text("in gold");
         h.run_steps(2);
         assert_eq!(h.state().agent.prompt, "a star\nin gold");
         h.key_press(Key::Enter);
@@ -5499,9 +5499,9 @@ mod tests {
             },
         ];
         h.run_steps(4);
-        h.get_by_label("Prompt").click();
+        h.get_by_label(crate::locale::tr("Prompt").as_ref()).click();
         h.run_steps(2);
-        h.get_by_label("Prompt").type_text("a star");
+        h.get_by_label(crate::locale::tr("Prompt").as_ref()).type_text("a star");
         h.run_steps(2);
         let before = h.state().agent.log.len();
         h.key_press(Key::Enter);
@@ -5524,14 +5524,14 @@ mod tests {
         h.state_mut().dock.reveal(PanelId::Agent);
         h.state_mut().agent.focus = true;
         h.run_steps(4);
-        h.get_by_label("Prompt").type_text("/mo");
+        h.get_by_label(crate::locale::tr("Prompt").as_ref()).type_text("/mo");
         h.run_steps(3);
         assert!(
-            h.query_by_label("/model name").is_some(),
+            h.query_by_label(crate::locale::tr("/model name").as_ref()).is_some(),
             "the menu shows /model"
         );
         assert!(
-            h.query_by_label("/new").is_none(),
+            h.query_by_label(crate::locale::tr("/new").as_ref()).is_none(),
             "narrowed to what's typed"
         );
         // Enter completes it, and the models are listed next.
@@ -5539,7 +5539,7 @@ mod tests {
         h.run_steps(3);
         assert_eq!(h.state().agent.prompt, "/model ");
         assert!(
-            h.query_by_label("Opus").is_some(),
+            h.query_by_label(crate::locale::tr("Opus").as_ref()).is_some(),
             "{:?}",
             h.state().agent.prompt
         );
@@ -6002,7 +6002,7 @@ mod tests {
         h.state_mut().agent.prompt = "half wri".into();
         h.run_steps(3);
         // The first row's arrow, under the pointer.
-        let at = h.get_all_by_label("Send Queued Message Now").next().unwrap().rect().center();
+        let at = h.get_all_by_label(crate::locale::tr("Send Queued Message Now").as_ref()).next().unwrap().rect().center();
         h.hover_at(at);
         h.run_steps(1);
         h.drag_at(at);
@@ -6180,11 +6180,11 @@ mod tests {
             "the prompt has the keyboard"
         );
         // Alone in the left dock: the whole height, its prompt at the bottom.
-        let agent = h.get_by_label("Agent panel").rect();
-        let prompt = h.get_by_label("Prompt").rect();
+        let agent = h.get_by_label(crate::locale::tr("Agent panel").as_ref()).rect();
+        let prompt = h.get_by_label(crate::locale::tr("Prompt").as_ref()).rect();
         assert!(agent.top() < 120.0, "{agent:?}");
         assert!(prompt.bottom() > 900.0 - 140.0, "{prompt:?}");
-        assert!(h.query_by_label("Agent panel divider").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Agent panel divider").as_ref()).is_none());
         assert!(
             an_idea_shows(&h)
         );
@@ -6194,7 +6194,7 @@ mod tests {
         h.state_mut().agent.prompt = prompt_text.into();
         h.run_steps(6);
         assert!(!an_idea_shows(&h), "no ideas while writing");
-        let prompt = h.get_by_label("Prompt").rect();
+        let prompt = h.get_by_label(crate::locale::tr("Prompt").as_ref()).rect();
         let intro = h.query_by_label_contains("for a design, or a change to this one");
         if let Some(intro) = intro {
             assert!(intro.rect().bottom() <= prompt.top(), "{:?} over {prompt:?}", intro.rect());
@@ -6207,14 +6207,14 @@ mod tests {
             .dock
             .move_panel(PanelId::Document, Place::Left, None);
         h.run_steps(20);
-        let agent = h.get_by_label("Agent panel").rect();
-        let doc = h.get_by_label("Document panel").rect();
+        let agent = h.get_by_label(crate::locale::tr("Agent panel").as_ref()).rect();
+        let doc = h.get_by_label(crate::locale::tr("Document panel").as_ref()).rect();
         assert!(agent.top() > doc.top() + 100.0, "{agent:?} {doc:?}");
-        let prompt = h.get_by_label("Prompt").rect();
+        let prompt = h.get_by_label(crate::locale::tr("Prompt").as_ref()).rect();
         assert!(prompt.bottom() > 900.0 - 140.0, "{prompt:?}");
         // The divider gives it more room.
         let share = h.state().dock.agent_share;
-        let d = h.get_by_label("Agent panel divider").rect().center();
+        let d = h.get_by_label(crate::locale::tr("Agent panel divider").as_ref()).rect().center();
         h.drag_at(d);
         h.run_steps(1);
         h.hover_at(d - Vec2::new(0.0, 60.0));
@@ -6226,14 +6226,14 @@ mod tests {
             "{} > {share}",
             h.state().dock.agent_share
         );
-        let higher = h.get_by_label("Agent panel").rect();
+        let higher = h.get_by_label(crate::locale::tr("Agent panel").as_ref()).rect();
         assert!(higher.top() < agent.top() - 40.0, "{higher:?} {agent:?}");
         // Collapsed: just its header, at the bottom; the other gets the room.
-        h.get_by_label("Agent panel").click();
+        h.get_by_label(crate::locale::tr("Agent panel").as_ref()).click();
         h.run_steps(40);
         assert!(h.state().dock.collapsed(PanelId::Agent));
-        assert!(h.query_by_label("Prompt").is_none());
-        let header = h.get_by_label("Agent panel").rect();
+        assert!(h.query_by_label(crate::locale::tr("Prompt").as_ref()).is_none());
+        let header = h.get_by_label(crate::locale::tr("Agent panel").as_ref()).rect();
         assert!(
             header.top() > prompt.top() - 40.0,
             "at the bottom: {header:?}"
@@ -6242,7 +6242,7 @@ mod tests {
         h.key_press_modifiers(egui::Modifiers::COMMAND, Key::K);
         h.run_steps(40);
         assert!(!h.state().dock.collapsed(PanelId::Agent));
-        assert!(h.query_by_label("Prompt").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Prompt").as_ref()).is_some());
     }
 
     #[test]
@@ -6257,12 +6257,12 @@ mod tests {
         assert_eq!(h.state().panel_name(PanelId::Agent), "Codex");
         h.state_mut().agent.log.push(Entry::Said("hi".into()));
         h.run_steps(2);
-        h.get_by_label("New Chat").click();
+        h.get_by_label(crate::locale::tr("New Chat").as_ref()).click();
         h.run_steps(2);
         assert!(h.state().agent.log.is_empty(), "+ starts over");
-        h.get_by_label("Choose Agent").click();
+        h.get_by_label(crate::locale::tr("Choose Agent").as_ref()).click();
         h.run_steps(2);
-        h.get_by_label("Claude Code").click();
+        h.get_by_label(crate::locale::tr("Claude Code").as_ref()).click();
         h.run_steps(2);
         assert_eq!(h.state().agent.kind, AgentKind::Claude);
         assert_eq!(h.state().panel_name(PanelId::Agent), "Claude Code");
@@ -6285,16 +6285,16 @@ mod tests {
         h.state_mut().agent.found = [Some(None), Some(None), Some(None)]; // none installed
         h.state_mut().dock.reveal(PanelId::Agent);
         h.run_steps(5);
-        h.get_by_label("Set up an AI assistant");
+        h.get_by_label(crate::locale::tr("Set up an AI assistant").as_ref());
         assert!(!an_idea_shows(&h), "setup instead of ideas");
         assert_eq!(h.state().panel_name(PanelId::Agent), "Setup", "its own page, no agent's");
-        assert!(h.query_by_label("Prompt").is_none(), "no agent to write to");
+        assert!(h.query_by_label(crate::locale::tr("Prompt").as_ref()).is_none(), "no agent to write to");
         // Each service, to install, and the guide.
-        assert_eq!(h.query_all_by_label("Install").count(), 3);
-        h.get_by_label("OpenAI · ChatGPT account");
-        h.get_by_label("Anthropic · Claude account");
-        h.get_by_label("Google · Google account");
-        h.get_by_label("Read the guide");
+        assert_eq!(h.query_all_by_label(crate::locale::tr("Install").as_ref()).count(), 3);
+        h.get_by_label(crate::locale::tr("OpenAI · ChatGPT account").as_ref());
+        h.get_by_label(crate::locale::tr("Anthropic · Claude account").as_ref());
+        h.get_by_label(crate::locale::tr("Google · Google account").as_ref());
+        h.get_by_label(crate::locale::tr("Read the guide").as_ref());
         // This platform's commands, folded away until asked for.
         let first = AgentKind::Codex.install_steps().0[0].1;
         assert!(h.query_by_label(first).is_none(), "folded");
@@ -6307,7 +6307,7 @@ mod tests {
             }
         }
         h.get_by_label_contains("Sign in with ChatGPT");
-        h.get_by_label("Check Again");
+        h.get_by_label(crate::locale::tr("Check Again").as_ref());
         if Os::CURRENT != Os::Mac {
             assert!(h.query_by_label_contains("brew install").is_none(), "no Homebrew");
         }
@@ -6315,8 +6315,8 @@ mod tests {
         h.state_mut().agent.found[AgentKind::Claude.index()] =
             Some(Some(PathBuf::from("/usr/local/bin/claude")));
         h.run_steps(3);
-        h.get_by_label("Installed");
-        h.get_by_label("Use").click();
+        h.get_by_label(crate::locale::tr("Installed").as_ref());
+        h.get_by_label(crate::locale::tr("Use").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().agent.kind, AgentKind::Claude);
         assert!(an_idea_shows(&h), "installed: the usual start");
@@ -6324,21 +6324,21 @@ mod tests {
         // Setup from the menu, with an agent ready: the page all the same.
         h.state_mut().agent.on_setup = true;
         h.run_steps(3);
-        h.get_by_label("Set up an AI assistant");
+        h.get_by_label(crate::locale::tr("Set up an AI assistant").as_ref());
         assert_eq!(h.state().panel_name(PanelId::Agent), "Setup");
         h.state_mut().agent.set_kind(AgentKind::Claude);
         h.run_steps(3);
         assert!(an_idea_shows(&h), "picking an agent leaves Setup");
-        h.get_by_label("Prompt");
+        h.get_by_label(crate::locale::tr("Prompt").as_ref());
         // A chat under way: Setup covers it, and picking the agent brings it back.
         h.state_mut().agent.log.push(Entry::You("make it blue".into()));
         h.state_mut().agent.on_setup = true;
         h.run_steps(3);
-        h.get_by_label("Set up an AI assistant");
-        assert!(h.query_by_label("make it blue").is_none());
+        h.get_by_label(crate::locale::tr("Set up an AI assistant").as_ref());
+        assert!(h.query_by_label(crate::locale::tr("make it blue").as_ref()).is_none());
         h.state_mut().agent.set_kind(AgentKind::Claude);
         h.run_steps(3);
-        h.get_by_label("make it blue");
+        h.get_by_label(crate::locale::tr("make it blue").as_ref());
     }
 
     #[test]
@@ -6541,8 +6541,8 @@ mod tests {
         h.state_mut().dock.reveal(PanelId::Agent);
         h.run_steps(5);
         // Not installed: a button that does it.
-        h.get_by_label("Set up an AI assistant");
-        assert_eq!(h.query_all_by_label("Install").count(), 3);
+        h.get_by_label(crate::locale::tr("Set up an AI assistant").as_ref());
+        assert_eq!(h.query_all_by_label(crate::locale::tr("Install").as_ref()).count(), 3);
         // A failed install says why, and can be tried again.
         h.state_mut().agent.setup.step = Step::Failed {
             kind: AgentKind::Codex,
@@ -6551,21 +6551,21 @@ mod tests {
         };
         h.run_steps(3);
         h.get_by_label_contains("Could not resolve host");
-        assert_eq!(h.query_all_by_label("Install").count(), 3);
+        assert_eq!(h.query_all_by_label(crate::locale::tr("Install").as_ref()).count(), 3);
         h.state_mut().agent.setup.step = Step::Idle;
         // Installed but plainly signed out: sign in instead of the ideas.
         let codex = PathBuf::from("/usr/local/bin/codex");
         h.state_mut().agent.found[AgentKind::Codex.index()] = Some(Some(codex));
         h.state_mut().agent.setup.signed_in[AgentKind::Codex.index()] = Some(false);
         h.run_steps(3);
-        h.get_by_label("Sign in to Codex");
-        h.get_by_label("Sign In");
+        h.get_by_label(crate::locale::tr("Sign in to Codex").as_ref());
+        h.get_by_label(crate::locale::tr("Sign In").as_ref());
         h.get_by_label_contains("your ChatGPT account");
         assert!(!an_idea_shows(&h), "signing in first");
         // Signed in: the usual start.
         h.state_mut().agent.setup.signed_in[AgentKind::Codex.index()] = Some(true);
         h.run_steps(3);
-        assert!(h.query_by_label("Sign In").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Sign In").as_ref()).is_none());
         assert!(an_idea_shows(&h));
         // A chat that failed for want of signing in: the card is above the prompt.
         h.state_mut().agent.log = vec![
@@ -6574,7 +6574,7 @@ mod tests {
         ];
         h.state_mut().agent.setup.signed_in[AgentKind::Codex.index()] = Some(false);
         h.run_steps(3);
-        h.get_by_label("Sign In");
+        h.get_by_label(crate::locale::tr("Sign In").as_ref());
     }
 
     #[test]
@@ -6613,18 +6613,18 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let mut h = studio();
         assert!(!h.state().agent_showing());
-        h.get_by_label("Agent").click();
+        h.get_by_label(crate::locale::tr("Agent").as_ref()).click();
         h.run_steps(5);
         assert!(h.state().agent_showing() && h.state().dock.left);
-        assert!(h.query_by_label("Prompt").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Prompt").as_ref()).is_some());
         // Again: the dock it has to itself closes, no strip of one icon left.
-        h.get_by_label("Agent").click();
+        h.get_by_label(crate::locale::tr("Agent").as_ref()).click();
         h.run_steps(3);
         assert!(!h.state().agent_showing());
         assert!(!h.state().dock.left);
-        assert!(h.query_by_label("Prompt").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Prompt").as_ref()).is_none());
         // Collapsing that dock to icons closes it too (a layout saved that way as well).
-        h.get_by_label("Agent").click();
+        h.get_by_label(crate::locale::tr("Agent").as_ref()).click();
         h.run_steps(3);
         h.state_mut().dock.iconic[0] = true;
         h.run_steps(3);
@@ -6635,7 +6635,7 @@ mod tests {
             .move_panel(PanelId::Document, crate::dock::Place::Left, None);
         h.run_steps(3);
         assert!(h.state().agent_showing(), "the Document opened its dock");
-        h.get_by_label("Agent").click();
+        h.get_by_label(crate::locale::tr("Agent").as_ref()).click();
         h.run_steps(3);
         assert!(!h.state().dock.visible(PanelId::Agent));
         assert!(h.state().dock.left, "the Document stays");
@@ -6862,17 +6862,17 @@ mod tests {
         );
         h.run_steps(4);
         // Four steps: one line, saying what they were.
-        h.get_by_label("Show 4 steps: Reading · Checking ×2 · Reshaping · 1 failed");
-        assert!(h.query_by_label("object: 1").is_none(), "folded away");
+        h.get_by_label(crate::locale::tr("Show 4 steps: Reading · Checking ×2 · Reshaping · 1 failed").as_ref());
+        assert!(h.query_by_label(crate::locale::tr("object: 1").as_ref()).is_none(), "folded away");
         // One alone is folded away too.
-        h.get_by_label("Show 1 step: Looking");
-        assert!(h.query_by_label("render_preview").is_none());
+        h.get_by_label(crate::locale::tr("Show 1 step: Looking").as_ref());
+        assert!(h.query_by_label(crate::locale::tr("render_preview").as_ref()).is_none());
         h.get_by_label_contains("Show 4 steps").click();
         h.run_steps(3);
-        h.get_by_label("object: 1");
+        h.get_by_label(crate::locale::tr("object: 1").as_ref());
         h.get_by_label_contains("Hide 4 steps").click();
         h.run_steps(3);
-        assert!(h.query_by_label("object: 1").is_none());
+        assert!(h.query_by_label(crate::locale::tr("object: 1").as_ref()).is_none());
     }
 
     #[test]
@@ -7145,9 +7145,9 @@ mod tests {
         h.state_mut().agent.setup.signed_in[i] = Some(false);
         h.state_mut().dock.reveal(PanelId::Agent);
         h.run_steps(5);
-        h.get_by_label("Sign in to Antigravity");
+        h.get_by_label(crate::locale::tr("Sign in to Antigravity").as_ref());
         h.get_by_label_contains("your Google account");
-        h.get_by_label("Sign In");
+        h.get_by_label(crate::locale::tr("Sign In").as_ref());
         // Signing in failed for want of time: it says so, and can go again.
         h.state_mut().agent.setup.step = Step::Failed {
             kind: AgentKind::Antigravity,
@@ -7156,7 +7156,7 @@ mod tests {
         };
         h.run_steps(3);
         h.get_by_label_contains("longer than a minute");
-        h.get_by_label("Sign In");
+        h.get_by_label(crate::locale::tr("Sign In").as_ref());
         // Its page shows a code to paste back (on Windows, into its window).
         assert_eq!(AgentKind::Antigravity.pastes_code(), !cfg!(windows));
         assert!(AgentKind::Claude.pastes_code() && !AgentKind::Codex.pastes_code());

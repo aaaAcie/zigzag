@@ -14,6 +14,9 @@ use crate::formats::{Lock, LockStyle, MACHINE_FORMATS};
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 
+/// The starting minimum stitch length for a machine profile, in mm.
+pub const DEFAULT_MACHINE_MIN_STITCH_MM: f64 = 0.3;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
     /// The name files and agents write: lowercase letters, digits and
@@ -35,7 +38,7 @@ pub struct Profile {
     pub link: Option<&'static str>,
     /// Where the values come from.
     pub source: String,
-    /// Someone has sewn on this machine from ZigZag with these values.
+    /// Someone has sewn on this machine from ZigZag.
     pub tested: bool,
 }
 
@@ -101,7 +104,7 @@ impl Profile {
             hoops: vec![hoop],
             default_hoop: hoop,
             format: None,
-            min_stitch_mm: None,
+            min_stitch_mm: Some(DEFAULT_MACHINE_MIN_STITCH_MM),
             lock: None,
             link: None,
             source: String::new(),
@@ -297,6 +300,12 @@ mod tests {
             );
             // A format that's named is one ZigZag writes.
             assert_eq!(v["format"].as_str(), p.format, "{}", p.id);
+            assert_eq!(
+                p.min_stitch_mm,
+                Some(DEFAULT_MACHINE_MIN_STITCH_MM),
+                "{}",
+                p.id
+            );
             assert!(
                 !p.source.is_empty(),
                 "{} says where its values come from",
@@ -315,6 +324,7 @@ mod tests {
     #[test]
     fn a_machine_round_trips_and_bad_ones_are_left_out() {
         let mut p = Profile::new(slug("Shop's Melco #2"), " Shop's Melco #2 ", (300.0, 210.5));
+        assert_eq!(p.min_stitch_mm, Some(DEFAULT_MACHINE_MIN_STITCH_MM));
         assert_eq!(p.id, "shop-s-melco-2");
         assert_eq!(p.name, "Shop's Melco #2");
         p.hoops.push((150.0, 150.0));
@@ -369,16 +379,15 @@ mod tests {
         s.hoop = (200.0, 300.0);
         p.apply(&mut s, true);
         assert_eq!(s.hoop, (130.0, 180.0));
-        // A machine that drops short stitches says how short; the next
-        // machine, which doesn't, puts the usual back.
+        // Machine selection resets stitch rules to the profile's defaults.
         let melco = builtin_named("melco-summit").unwrap();
         melco.apply(&mut s, false);
-        assert_eq!(s.min_stitch_mm, 0.4);
+        assert_eq!(s.min_stitch_mm, DEFAULT_MACHINE_MIN_STITCH_MM);
         s.lock = Lock::new(LockStyle::Triangle, 0.6, 3);
         p.apply(&mut s, false);
         assert_eq!(
             (s.min_stitch_mm, s.lock),
-            (DEFAULT_MIN_STITCH_MM, Lock::default())
+            (DEFAULT_MACHINE_MIN_STITCH_MM, Lock::default())
         );
     }
 }

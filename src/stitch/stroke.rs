@@ -84,12 +84,10 @@ pub fn joined(lines: &[Polyline], tol: f64) -> Vec<Polyline> {
     // Put the cuts into the lines, the last segment first so the indices
     // of those before stay put, in order along each segment.
     cuts.sort_by(|x, y| {
-        (x.0, x.1)
-            .cmp(&(y.0, y.1))
-            .then_with(|| {
-                let s = pts[x.0][x.1];
-                s.dist(x.2).total_cmp(&s.dist(y.2))
-            })
+        (x.0, x.1).cmp(&(y.0, y.1)).then_with(|| {
+            let s = pts[x.0][x.1];
+            s.dist(x.2).total_cmp(&s.dist(y.2))
+        })
     });
     let mut cut_at: Vec<Vec<usize>> = vec![Vec::new(); pts.len()];
     for (line, seg, q) in cuts.into_iter().rev() {
@@ -189,6 +187,47 @@ pub fn joined(lines: &[Polyline], tol: f64) -> Vec<Polyline> {
             }
             stack.extend(at_node[v].iter().map(|&k| other(k, v)));
         }
+        // Small networks can be sewn as an open Chinese postman walk:
+        // pair all but two odd vertices, then traverse the augmented graph.
+        let odd: Vec<_> = (0..n)
+            .filter(|&v| {
+                group[v] && at_node[v].iter().filter(|&&k| other(k, v) != v).count() % 2 == 1
+            })
+            .collect();
+        if odd.len() <= 12 && n <= 256 {
+            let (start, extra) = postman_pairs(&odd, edges[first].0, n, &at_node, &len_of, &other);
+            let mut remaining: Vec<_> = edges
+                .iter()
+                .enumerate()
+                .map(|(k, _)| usize::from(!sewn[k]))
+                .collect();
+            for k in extra {
+                remaining[k] += 1;
+            }
+            let mut stack = vec![(start, None)];
+            let mut trail = Vec::new();
+            let mut next = vec![0; n];
+            while let Some(&(v, incoming)) = stack.last() {
+                let at = &mut next[v];
+                while *at < at_node[v].len() && remaining[at_node[v][*at]] == 0 {
+                    *at += 1;
+                }
+                if let Some(&k) = at_node[v].get(*at) {
+                    remaining[k] -= 1;
+                    sewn[k] = true;
+                    stack.push((other(k, v), Some((k, v))));
+                } else {
+                    trail.extend(incoming);
+                    stack.pop();
+                }
+            }
+            let mut path = vec![nodes[start]];
+            for (k, v) in trail.into_iter().rev() {
+                path.extend(walk(k, v).into_iter().skip(1));
+            }
+            out.push(path);
+            continue;
+        }
         let mut cur = (0..n)
             .filter(|&v| group[v] && at_node[v].len() % 2 == 1)
             .min_by(|&a, &b| nodes[a].x.total_cmp(&nodes[b].x))
@@ -254,6 +293,78 @@ pub fn joined(lines: &[Polyline], tol: f64) -> Vec<Polyline> {
     out
 }
 
+fn postman_pairs(
+    odd: &[usize],
+    default_start: usize,
+    n: usize,
+    at_node: &[Vec<usize>],
+    lengths: &[f64],
+    other: &impl Fn(usize, usize) -> usize,
+) -> (usize, Vec<usize>) {
+    if odd.len() <= 2 {
+        return (odd.first().copied().unwrap_or(default_start), Vec::new());
+    }
+    let mut distances = Vec::new();
+    let mut paths = Vec::new();
+    for &start in odd {
+        let mut dist = vec![f64::INFINITY; n];
+        let mut prev = vec![None; n];
+        let mut done = vec![false; n];
+        dist[start] = 0.0;
+        while let Some(v) = (0..n)
+            .filter(|&v| !done[v] && dist[v].is_finite())
+            .min_by(|&a, &b| dist[a].total_cmp(&dist[b]))
+        {
+            done[v] = true;
+            for &k in &at_node[v] {
+                let u = other(k, v);
+                let d = dist[v] + lengths[k];
+                if d < dist[u] {
+                    dist[u] = d;
+                    prev[u] = Some((k, v));
+                }
+            }
+        }
+        distances.push(odd.iter().map(|&i| dist[i]).collect::<Vec<_>>());
+        paths.push(prev);
+    }
+    let full = (1usize << odd.len()) - 1;
+    let mut pairing = vec![(f64::INFINITY, 0); full + 1];
+    pairing[0].0 = 0.0;
+    for mask in 1..=full {
+        if mask.count_ones() % 2 != 0 {
+            continue;
+        }
+        let a = mask.trailing_zeros() as usize;
+        let rest = mask ^ (1 << a);
+        for b in a + 1..odd.len() {
+            if rest & (1 << b) != 0 {
+                let cost = pairing[rest ^ (1 << b)].0 + distances[a][b];
+                if cost < pairing[mask].0 {
+                    pairing[mask] = (cost, b);
+                }
+            }
+        }
+    }
+    let (start, mut mask) = (0..odd.len())
+        .flat_map(|a| (a + 1..odd.len()).map(move |b| (a, full ^ (1 << a) ^ (1 << b))))
+        .min_by(|a, b| pairing[a.1].0.total_cmp(&pairing[b.1].0))
+        .unwrap();
+    let mut extra = Vec::new();
+    while mask != 0 {
+        let a = mask.trailing_zeros() as usize;
+        let b = pairing[mask].1;
+        let mut at = odd[b];
+        while at != odd[a] {
+            let (k, previous) = paths[a][at].expect("odd vertices share a component");
+            extra.push(k);
+            at = previous;
+        }
+        mask ^= (1 << a) | (1 << b);
+    }
+    (odd[start], extra)
+}
+
 /// The point of segment `a b` nearest `q`.
 fn closest_on(a: P, b: P, q: P) -> P {
     let d = b - a;
@@ -297,11 +408,17 @@ mod tests {
         let paths = joined(&h, 2.0);
         assert_eq!(paths.len(), 1);
         let len = crate::geom::polyline_length(&paths[0]);
-        // Every stroke once (260), and back along half a stem each side
-        // of the bar at most.
-        assert!((260.0..=360.0).contains(&len), "{len}");
+        // All strokes once (260), then the minimum parity correction:
+        // repeat one half of each stem, length 50 + 50.
+        assert!((len - 360.0).abs() < 1e-6, "{len}");
         // Everything is sewn: each stroke's middle is on the path.
-        for q in [(0.0, 25.0), (0.0, 75.0), (60.0, 25.0), (60.0, 75.0), (30.0, 50.0)] {
+        for q in [
+            (0.0, 25.0),
+            (0.0, 75.0),
+            (60.0, 25.0),
+            (60.0, 75.0),
+            (30.0, 50.0),
+        ] {
             let q = P::new(q.0, q.1);
             assert!(
                 paths[0]
@@ -348,7 +465,13 @@ mod tests {
 
     #[test]
     fn a_closed_stroke_is_sewn_round_once() {
-        let o = [line(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.0)])];
+        let o = [line(&[
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+            (0.0, 10.0),
+            (0.0, 0.0),
+        ])];
         let paths = joined(&o, 1.0);
         assert_eq!(paths.len(), 1);
         assert!((crate::geom::polyline_length(&paths[0]) - 40.0).abs() < 1e-9);

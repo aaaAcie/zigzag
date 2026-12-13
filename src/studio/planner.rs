@@ -22,11 +22,52 @@ use zigzag::svg::Shape;
 /// keystroke, each slider step) would stall the UI for that long.
 pub const SLOW_MS: f64 = 12.0;
 
+/// Plan a design with either standard fast routing or full trim minimization
+/// (fill section graph + region tour + retracing).
+pub(crate) fn plan_design(
+    name: &str,
+    shapes: &[Shape],
+    opt: &PlanOptions,
+    minimal_trims: bool,
+    cache: &mut PlanCache,
+) -> Design {
+    if !minimal_trims {
+        return zigzag::design::plan_cached(name, shapes, opt, cache);
+    }
+    let fill_ids: Vec<String> = shapes
+        .iter()
+        .filter(|s| {
+            matches!(s.geometry, zigzag::svg::Geometry::Fill { .. })
+                && s.params.kind.unwrap_or(zigzag::params::Kind::Fill)
+                    == zigzag::params::Kind::Fill
+                && !s.params.hidden()
+        })
+        .map(|s| s.id.clone())
+        .collect();
+    let mut full = opt.clone();
+    full.fill_graph_objects = fill_ids;
+    full.record_fill_routes = true;
+    // Run guarded_fill_graph with retrace_limit = 0.0 (matching CLI) so the
+    // baseline is clean; setting retrace_limit before guarded_fill_graph bakes
+    // premature retraces into the baseline and causes optimize_region_order's
+    // phase-1 passes (which run with retrace_limit = 0.0) to be rejected.
+    full.retrace_limit = 0.0;
+    let (base, kept) = if full.fill_graph_objects.is_empty() {
+        (zigzag::design::plan_cached(name, shapes, &full, cache), Vec::new())
+    } else {
+        zigzag::design::guarded_fill_graph(name, shapes, &full)
+    };
+    full.fill_graph_objects = kept;
+    full.retrace_limit = 1000.0;
+    zigzag::design::optimize_region_order(name, shapes, &full, base)
+}
+
 struct Job {
     generation: u64,
     name: String,
     shapes: Vec<Shape>,
     opt: PlanOptions,
+    minimal_trims: bool,
     hoop: (f64, f64),
 }
 
@@ -82,10 +123,11 @@ impl Planner {
                     }
                     let t = std::time::Instant::now();
                     let result = zigzag::design::caught(|| {
-                        let design = zigzag::design::plan_cached(
+                        let design = plan_design(
                             &job.name,
                             &job.shapes,
                             &job.opt,
+                            job.minimal_trims,
                             &mut cache,
                         );
                         let issues = checks::check(&job.shapes, &design, &job.opt, Some(job.hoop));
@@ -151,6 +193,9 @@ impl Studio {
     /// Plan the stitches for the document as it is now: right away, or (for
     /// a big design) on the worker, the current plan staying until it's done.
     pub fn plan_changes(&mut self, ctx: &egui::Context) {
+        if self.prefs.minimal_trims && self.doc.shapes.len() >= 2 {
+            self.planner.expect_slow();
+        }
         if !self.planner.slow {
             self.replan();
             return;
@@ -164,6 +209,7 @@ impl Studio {
             name: self.doc.name.clone(),
             shapes: self.doc.shapes.clone(),
             opt: self.doc.plan_options(),
+            minimal_trims: self.prefs.minimal_trims,
             hoop: self.hoop_dims(),
         };
         let sent = self

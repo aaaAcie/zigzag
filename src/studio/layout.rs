@@ -234,7 +234,7 @@ fn reference_locator(ui: &mut egui::Ui, current: (i8, i8)) -> Option<(i8, i8)> {
     let r = Rect::from_center_size(slot.center(), Vec2::splat(22.0));
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Reference point"));
     let resp =
-        resp.on_hover_text("Reference point: X and Y show this point; resizing keeps it in place");
+        resp.on_hover_text(crate::locale::tr("Reference point: X and Y show this point; resizing keeps it in place").into_owned());
     let painter = ui.painter();
     let cell = |k: i8| (k + 1) as f32 * 8.0 + 3.0;
     let mut picked = None;
@@ -1339,7 +1339,7 @@ impl Studio {
         };
         let mut open = true;
         let (mut ok, mut cancel) = (false, false);
-        egui::Window::new("Offset Path")
+        egui::Window::new(crate::locale::tr("Offset Path").into_owned())
             .title_frame(crate::theme::title_frame(ctx))
             .open(&mut open)
             .resizable(false)
@@ -1347,7 +1347,7 @@ impl Studio {
             .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 90.0))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Offset");
+                    ui.label(crate::locale::tr("Offset").into_owned());
                     let r = ui.add(
                         crate::units::drag_mm(&mut mm, -20.0..=20.0, 0.1),
                     );
@@ -1367,10 +1367,10 @@ impl Studio {
                     |ui| {
                     let accent = crate::theme::pal_ui(ui).accent;
                     ok = ui
-                        .add(egui::Button::new(egui::RichText::new("OK").color(egui::Color32::WHITE)).fill(accent))
+                        .add(egui::Button::new(egui::RichText::new(crate::locale::tr("OK").into_owned()).color(egui::Color32::WHITE)).fill(accent))
                         .clicked()
                         || ui.input(|i| i.key_pressed(Key::Enter));
-                    cancel = ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape));
+                    cancel = ui.button(crate::locale::tr("Cancel").into_owned()).clicked() || ui.input(|i| i.key_pressed(Key::Escape));
                 });
             });
         self.layout.offset_dialog = Some(mm);
@@ -2095,7 +2095,7 @@ impl Studio {
                 r.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "Rotation angle")
                 });
-                if (r.lost_focus() || ui.add(egui::Button::new("Apply").small()).clicked())
+                if (r.lost_focus() || ui.add(egui::Button::new(crate::locale::tr("Apply").into_owned()).small()).clicked())
                     && self.layout.rotate_by != 0.0
                 {
                     rotate = Some(self.layout.rotate_by);
@@ -2612,7 +2612,7 @@ mod tests {
         let disc = index_of(&h, "disc");
         h.state_mut().set_selection(&[sun, disc]);
         h.run_steps(2);
-        h.get_by_label("Minus Front").click();
+        h.get_by_label(crate::locale::tr("Minus Front").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().doc.shapes.len(), n - 1, "{}", h.state().status);
         assert_eq!(h.state().sel_indices().len(), 1);
@@ -2627,7 +2627,7 @@ mod tests {
         h.state_mut()
             .run_action(crate::commands::Action::OffsetPath);
         h.run_steps(2);
-        h.get_by_label("OK").click();
+        h.get_by_label(crate::locale::tr("OK").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().doc.shapes.len(), n + 1, "{}", h.state().status);
         assert!(h.state().layout.offset_dialog.is_none());
@@ -3048,7 +3048,7 @@ mod tests {
         h.run_steps(2);
         assert_eq!(h.state().sel_indices().len(), 2);
         let b = h.state().selection_bounds();
-        h.get_by_label("Flip Horizontal").click();
+        h.get_by_label(crate::locale::tr("Flip Horizontal").as_ref()).click();
         h.run_steps(3);
         let b2 = h.state().selection_bounds();
         assert!((b2.center().x - b.center().x).abs() < 1.0 && (b2.width() - b.width()).abs() < 1.0);

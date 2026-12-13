@@ -73,6 +73,7 @@ fn how_code(h: TravelHow) -> u8 {
         TravelHow::Open => 3,
         TravelHow::Blend => 4,
         TravelHow::Routed => 5,
+        TravelHow::Retrace => 6,
     }
 }
 
@@ -84,6 +85,7 @@ fn how_of(c: u8) -> Option<TravelHow> {
         3 => TravelHow::Open,
         4 => TravelHow::Blend,
         5 => TravelHow::Routed,
+        6 => TravelHow::Retrace,
         _ => return None,
     })
 }
@@ -379,6 +381,10 @@ pub(crate) fn decode(
             stitch_shapes,
             travels,
             satin_columns,
+            fill_routes: Vec::new(),
+            retraced_mm: 0.0,
+            network_retraces: 0,
+            reconnected_entries: 0,
         },
         issues,
     ))

@@ -73,9 +73,10 @@ pub fn show<R>(
 /// The dialog's heading (wraps when long).
 pub fn heading(ui: &mut egui::Ui, text: &str) {
     let p = pal_ui(ui);
+    let text = crate::locale::tr(text);
     ui.add(
         egui::Label::new(
-            egui::RichText::new(text)
+            egui::RichText::new(text.as_ref())
                 .font(crate::theme::semibold(15.0))
                 .color(p.text),
         )
@@ -88,7 +89,8 @@ pub fn heading(ui: &mut egui::Ui, text: &str) {
 /// A line of explanation under the heading, dimmed.
 pub fn body(ui: &mut egui::Ui, text: &str) {
     let p = pal_ui(ui);
-    ui.add(egui::Label::new(egui::RichText::new(text).size(13.0).color(p.secondary)).wrap());
+    let text = crate::locale::tr(text);
+    ui.add(egui::Label::new(egui::RichText::new(text.as_ref()).size(13.0).color(p.secondary)).wrap());
 }
 
 /// The row of buttons along the bottom, right to left: add the default
@@ -126,8 +128,9 @@ pub fn apart<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 /// The default button (Enter): the accent color.
 pub fn primary(ui: &mut egui::Ui, label: &str, enabled: bool) -> Response {
     let p = pal_ui(ui);
+    let label = crate::locale::tr(label);
     let fg = if enabled { Color32::WHITE } else { p.tertiary };
-    let (rect, resp, galley) = allocate(ui, label, fg, enabled);
+    let (rect, resp, galley) = allocate(ui, label.as_ref(), fg, enabled);
     let bg = match (enabled, resp.hovered(), resp.is_pointer_button_down_on()) {
         (false, ..) => p.control,
         (true, _, true) => p.accent.gamma_multiply(0.8),
@@ -138,14 +141,15 @@ pub fn primary(ui: &mut egui::Ui, label: &str, enabled: bool) -> Response {
         .rect_filled(rect, CornerRadius::same(BUTTON_RADIUS), bg);
     ui.painter()
         .galley(rect.center() - galley.size() / 2.0, galley, fg);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.as_ref()));
     resp
 }
 
 /// Any other button: filled quietly, no border.
 pub fn secondary(ui: &mut egui::Ui, label: &str) -> Response {
     let p = pal_ui(ui);
-    let (rect, resp, galley) = allocate(ui, label, p.text, true);
+    let label = crate::locale::tr(label);
+    let (rect, resp, galley) = allocate(ui, label.as_ref(), p.text, true);
     let r = CornerRadius::same(BUTTON_RADIUS);
     ui.painter().rect_filled(rect, r, p.control);
     if resp.is_pointer_button_down_on() {
@@ -155,7 +159,7 @@ pub fn secondary(ui: &mut egui::Ui, label: &str) -> Response {
     }
     ui.painter()
         .galley(rect.center() - galley.size() / 2.0, galley, p.text);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.as_ref()));
     resp
 }
 

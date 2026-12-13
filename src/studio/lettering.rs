@@ -273,7 +273,7 @@ pub(crate) fn font_list(
             i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
         )
     });
-    let field = ui.add(egui::TextEdit::singleline(filter).hint_text("Search fonts"));
+    let field = ui.add(egui::TextEdit::singleline(filter).hint_text(crate::locale::tr("Search fonts").into_owned()));
     // Just opened (it wasn't shown last frame)?
     let seen = ui.scope_id().with("font-list-seen");
     let frame = ui.ctx().cumulative_frame_nr();
@@ -349,7 +349,7 @@ pub(crate) fn font_list(
         }
         let r = match (here, item.embroidery) {
             (true, false) => r,
-            (true, true) => r.on_hover_text("Made for embroidery"),
+            (true, true) => r.on_hover_text(crate::locale::tr("Made for embroidery").into_owned()),
             (false, emb) => r.on_hover_text(format!(
                 "{}Downloads from zigzag.diy when picked",
                 if emb { "Made for embroidery. " } else { "" }
@@ -537,7 +537,7 @@ impl Studio {
                 let r = ui
                     .add(
                         egui::TextEdit::multiline(&mut spec.text)
-                            .hint_text("Your text")
+                            .hint_text(crate::locale::tr("Your text").into_owned())
                             .desired_rows(1)
                             .desired_width(f32::INFINITY),
                     )
@@ -558,11 +558,11 @@ impl Studio {
                 committed |= r.changed();
             });
             fm.row("Style", |ui, _| {
-                committed |= ui.toggle_value(&mut spec.bold, "Bold").changed();
-                committed |= ui.toggle_value(&mut spec.italic, "Italic").changed();
+                committed |= ui.toggle_value(&mut spec.bold, crate::locale::tr("Bold").into_owned()).changed();
+                committed |= ui.toggle_value(&mut spec.italic, crate::locale::tr("Italic").into_owned()).changed();
                 committed |= ui
                     .color_edit_button_srgb(&mut spec.color)
-                    .on_hover_text("Thread color")
+                    .on_hover_text(crate::locale::tr("Thread color").into_owned())
                     .changed();
             });
             fm.row("Height", |ui, _| {
@@ -600,7 +600,7 @@ impl Studio {
                         })
                         .response
                         .on_hover_text(
-                            "The pair of letters to adjust (pairs already kerned are bold)",
+                            crate::locale::tr("The pair of letters to adjust (pairs already kerned are bold)").into_owned(),
                         );
                     ui.data_mut(|d| d.insert_temp(pair_id, at));
                     let mut v = spec.kern_at(at);
@@ -621,15 +621,15 @@ impl Studio {
                                 .fixed_decimals(2)
                                 .suffix(" ×"),
                         )
-                        .on_hover_text("Line spacing, as a multiple of the letter height")
+                        .on_hover_text(crate::locale::tr("Line spacing, as a multiple of the letter height").into_owned())
                         .labelled_by(lid);
                     committed |= done(&d);
                 });
             }
             fm.row("Scale", |ui, _| {
-                ui.label(egui::RichText::new("W").size(11.0));
+                ui.label(egui::RichText::new(crate::locale::tr("W").into_owned()).size(11.0));
                 committed |= pct(ui, &mut spec.h_scale, "Horizontal scale");
-                ui.label(egui::RichText::new("H").size(11.0));
+                ui.label(egui::RichText::new(crate::locale::tr("H").into_owned()).size(11.0));
                 committed |= pct(ui, &mut spec.v_scale, "Vertical scale");
             });
             fm.row("Case", |ui, _| {
@@ -668,10 +668,10 @@ impl Studio {
             });
             fm.row("Baseline", |ui, _| {
                 if spec.path.is_some() {
-                    ui.label("On a path");
+                    ui.label(crate::locale::tr("On a path").into_owned());
                     if ui
-                        .add(egui::Button::new("Straighten").small())
-                        .on_hover_text("Take the text off its path")
+                        .add(egui::Button::new(crate::locale::tr("Straighten").into_owned()).small())
+                        .on_hover_text(crate::locale::tr("Take the text off its path").into_owned())
                         .clicked()
                     {
                         spec.path = None;
@@ -712,14 +712,14 @@ impl Studio {
                                 .fixed_decimals(0)
                                 .suffix(" %"),
                         )
-                        .on_hover_text("Where along the path the text starts")
+                        .on_hover_text(crate::locale::tr("Where along the path the text starts").into_owned())
                         .labelled_by(lid);
                     spec.path_offset = v / 100.0;
                     committed |= done(&d);
                     let mut flip = spec.path_flip;
                     if ui
                         .checkbox(&mut flip, "Flip")
-                        .on_hover_text("Letters on the other side of the path")
+                        .on_hover_text(crate::locale::tr("Letters on the other side of the path").into_owned())
                         .changed()
                     {
                         spec.path_flip = flip;
@@ -1536,7 +1536,7 @@ impl Studio {
         let mut add = false;
         let mut cancel = false;
         let mut picked = false;
-        egui::Window::new("Add Text")
+        egui::Window::new(crate::locale::tr("Add Text").into_owned())
             .title_frame(crate::theme::title_frame(ctx))
             .open(&mut open)
             .resizable(false)
@@ -1554,12 +1554,12 @@ impl Studio {
                     |ui| {
                         let ok = !spec.text.trim().is_empty();
                         let add_btn = egui::Button::new(
-                            egui::RichText::new("Add to Design").color(egui::Color32::WHITE),
+                            egui::RichText::new(crate::locale::tr("Add to Design").into_owned()).color(egui::Color32::WHITE),
                         )
                         .fill(crate::theme::pal_ui(ui).accent);
                         add = ui.add_enabled(ok, add_btn).clicked()
                             || (ok && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-                        cancel = ui.button("Cancel").clicked()
+                        cancel = ui.button(crate::locale::tr("Cancel").into_owned()).clicked()
                             || ui.input(|i| i.key_pressed(egui::Key::Escape));
                     },
                 );
@@ -2064,7 +2064,7 @@ mod tests {
         h.key_press(eframe::egui::Key::Escape);
         h.run_steps(2);
         // The panel shows the Kern row for the selected text.
-        h.get_by_label("Kern");
+        h.get_by_label(crate::locale::tr("Kern").as_ref());
     }
 
     #[test]
@@ -2222,11 +2222,11 @@ mod tests {
         h.run_steps(2);
         h.state_mut().run_action(crate::commands::Action::AddText);
         h.run_steps(2);
-        h.get_by_label("Text").click();
+        h.get_by_label(crate::locale::tr("Text").as_ref()).click();
         h.run_steps(1);
-        h.get_by_label("Text").type_text("CAMP");
+        h.get_by_label(crate::locale::tr("Text").as_ref()).type_text("CAMP");
         h.run_steps(2);
-        h.get_by_label("Add to Design").click();
+        h.get_by_label(crate::locale::tr("Add to Design").as_ref()).click();
         h.run_steps(4);
         assert_eq!(h.state().doc.shapes.len(), 1);
         assert_eq!(h.state().doc.lettering(0).unwrap().text, "CAMP");
@@ -2378,15 +2378,16 @@ mod editing_tests {
         use egui_kittest::kittest::Queryable;
         let (mut h, _) = placed();
         assert!(h.state().lettering.typing.is_some());
-        let field = h.get_by_label("Text");
+        let text_label = crate::locale::tr("Text");
+        let field = h.get_by_label(text_label.as_ref());
         field.click();
         h.run_steps(2);
         h.key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
         h.run_steps(1);
-        h.get_by_label("Text").type_text("Patch");
+        h.get_by_label(crate::locale::tr("Text").as_ref()).type_text("Patch");
         h.run_steps(2);
         // (Into the field, not the letters on the canvas.)
-        assert_eq!(h.get_by_label("Text").value().as_deref(), Some("Patch"));
+        assert_eq!(h.get_by_label(crate::locale::tr("Text").as_ref()).value().as_deref(), Some("Patch"));
         // Set as the field is left.
         h.key_press(Key::Tab);
         h.run_steps(3);

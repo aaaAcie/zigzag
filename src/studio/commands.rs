@@ -223,8 +223,8 @@ pub enum Entry {
 }
 
 /// The Open Recent submenu's title, and the item that empties it.
-pub const RECENT_TITLE: &str = "Open Recent";
-pub const CLEAR_RECENT: &str = "Clear Menu";
+pub const RECENT_TITLE: &str = "最近打开";
+pub const CLEAR_RECENT: &str = "清空列表";
 
 use Entry::{Item, Sep, Sub};
 use Entry::Recent as RecentMenu;
@@ -235,44 +235,45 @@ pub fn menus() -> Vec<(&'static str, Vec<Entry>)> {
         .map(|&(ext, label)| Item(Action::Export(ext), label, None))
         .collect();
     export.push(Sep);
+    export.push(Item(Action::Export("emb"), "EMB (Wilcom)", None));
     export.push(Item(
         Action::Export("html"),
-        "Production Worksheet (HTML)…",
+        "生产工艺单（HTML）…",
         None,
     ));
     let kinds = vec![
-        Item(Action::Kind(Kind::Fill), "Fill", plain(Key::F)),
-        Item(Action::Kind(Kind::Satin), "Satin", plain(Key::S)),
-        Item(Action::Kind(Kind::Run), "Run", plain(Key::R)),
-        Item(Action::Kind(Kind::Contour), "Contour Fill", plain(Key::C)),
-        Item(Action::Kind(Kind::Blanket), "Blanket", None),
-        Item(Action::Kind(Kind::Applique), "Appliqué", None),
-        Item(Action::Kind(Kind::Meander), "Meander Fill", None),
-        Item(Action::Kind(Kind::Ripple), "Ripple Fill", None),
-        Item(Action::Kind(Kind::Cross), "Cross-Stitch", None),
-        Item(Action::Kind(Kind::Tartan), "Tartan", None),
-        Item(Action::Kind(Kind::Motif), "Motif Fill", None),
-        Item(Action::Kind(Kind::Manual), "Manual Stitches", None),
+        Item(Action::Kind(Kind::Fill), "榻榻米", plain(Key::F)),
+        Item(Action::Kind(Kind::Satin), "平包针", plain(Key::S)),
+        Item(Action::Kind(Kind::Run), "单针", plain(Key::R)),
+        Item(Action::Kind(Kind::Contour), "轮廓榻榻米", plain(Key::C)),
+        Item(Action::Kind(Kind::Blanket), "锁边针", None),
+        Item(Action::Kind(Kind::Applique), "贴布绣", None),
+        Item(Action::Kind(Kind::Meander), "曲线填针", None),
+        Item(Action::Kind(Kind::Ripple), "波纹针", None),
+        Item(Action::Kind(Kind::Cross), "十字绣", None),
+        Item(Action::Kind(Kind::Tartan), "格纹针", None),
+        Item(Action::Kind(Kind::Motif), "图案填针", None),
+        Item(Action::Kind(Kind::Manual), "手动针迹", None),
         Sep,
-        Item(Action::Kind(Kind::Skip), "Don't Stitch", plain(Key::X)),
+        Item(Action::Kind(Kind::Skip), "不绣此对象", plain(Key::X)),
     ];
     vec![
         (
-            "File",
+            "文件",
             vec![
-                Item(Action::New, "New", cmd(Key::N)),
-                Item(Action::Open, "Open…", cmd(Key::O)),
+                Item(Action::New, "新建", cmd(Key::N)),
+                Item(Action::Open, "打开…", cmd(Key::O)),
                 RecentMenu,
-                Item(Action::Place, "Place…", cmd_shift(Key::P)),
+                Item(Action::Place, "导入并放置…", cmd_shift(Key::P)),
                 Sep,
-                Item(Action::CloseTab, "Close", cmd(Key::W)),
-                Item(Action::Save, "Save", cmd(Key::S)),
-                Item(Action::SaveAs, "Save As…", cmd_shift(Key::S)),
+                Item(Action::CloseTab, "关闭", cmd(Key::W)),
+                Item(Action::Save, "保存", cmd(Key::S)),
+                Item(Action::SaveAs, "另存为…", cmd_shift(Key::S)),
                 Sep,
-                Item(Action::Share, "Share…", None),
-                Sub("Export", export),
-                Item(Action::PrintWorksheet, "Print Worksheet…", cmd(Key::P)),
-                Item(Action::SendToSkitch, "Send to Skitch…", None),
+                Item(Action::Share, "分享…", None),
+                Sub("导出", export),
+                Item(Action::PrintWorksheet, "打印工艺单…", cmd(Key::P)),
+                Item(Action::SendToSkitch, "发送到 Skitch…", None),
             ]
             .into_iter()
             // (On a Mac, Quit is in the ZigZag menu: see `native_menu`.)
@@ -284,22 +285,22 @@ pub fn menus() -> Vec<(&'static str, Vec<Entry>)> {
             .collect(),
         ),
         (
-            "Edit",
+            "编辑",
             vec![
-                Item(Action::Undo, "Undo", cmd(Key::Z)),
-                Item(Action::Redo, "Redo", cmd_shift(Key::Z)),
+                Item(Action::Undo, "撤销", cmd(Key::Z)),
+                Item(Action::Redo, "重做", cmd_shift(Key::Z)),
                 Sep,
-                Item(Action::Copy, "Copy", cmd(Key::C)),
-                Item(Action::Paste, "Paste", cmd(Key::V)),
-                Item(Action::Duplicate, "Duplicate", None),
-                Item(Action::Delete, "Delete", plain(Key::Backspace)),
+                Item(Action::Copy, "复制", cmd(Key::C)),
+                Item(Action::Paste, "粘贴", cmd(Key::V)),
+                Item(Action::Duplicate, "创建副本", None),
+                Item(Action::Delete, "删除", plain(Key::Backspace)),
                 Sep,
-                Item(Action::CopySettings, "Copy Stitch Settings", None),
-                Item(Action::PasteSettings, "Paste Stitch Settings", None),
+                Item(Action::CopySettings, "复制针法设置", None),
+                Item(Action::PasteSettings, "粘贴针法设置", None),
                 Sep,
-                Item(Action::SelectAll, "Select All", cmd(Key::A)),
-                Item(Action::Deselect, "Deselect All", cmd_shift(Key::A)),
-                Item(Action::SelectSameKind, "Select Same Stitch Type", None),
+                Item(Action::SelectAll, "全选", cmd(Key::A)),
+                Item(Action::Deselect, "取消全选", cmd_shift(Key::A)),
+                Item(Action::SelectSameKind, "选择相同针法", None),
             ]
             .into_iter()
             // (On a Mac, Settings is in the ZigZag menu: see `native_menu`.)
@@ -311,45 +312,45 @@ pub fn menus() -> Vec<(&'static str, Vec<Entry>)> {
             .collect(),
         ),
         (
-            "Object",
+            "对象",
             vec![
-                Sub("Stitch Type", kinds),
+                Sub("针法", kinds),
                 Sep,
-                Item(Action::TransformAgain, "Transform Again", cmd(Key::D)),
+                Item(Action::TransformAgain, "重复上次变换", cmd(Key::D)),
                 // (R alone is the Run stitch.)
-                Item(Action::Tool(Tool::Rotate), "Rotate Tool", shift(Key::R)),
-                Item(Action::RotateDialog, "Rotate…", None),
-                Item(Action::FlipH, "Flip Horizontal", None),
-                Item(Action::FlipV, "Flip Vertical", None),
-                Item(Action::RotateLeft, "Rotate Left 90°", None),
-                Item(Action::RotateRight, "Rotate Right 90°", None),
-                Item(Action::CenterInHoop, "Center in Hoop", None),
-                Item(Action::FitToHoop, "Fit to Hoop", None),
+                Item(Action::Tool(Tool::Rotate), "旋转工具", shift(Key::R)),
+                Item(Action::RotateDialog, "旋转…", None),
+                Item(Action::FlipH, "水平翻转", None),
+                Item(Action::FlipV, "垂直翻转", None),
+                Item(Action::RotateLeft, "向左旋转 90°", None),
+                Item(Action::RotateRight, "向右旋转 90°", None),
+                Item(Action::CenterInHoop, "居中到绣框", None),
+                Item(Action::FitToHoop, "适配绣框", None),
                 Sep,
-                Item(Action::Lock, "Lock", cmd(Key::Num2)),
-                Item(Action::UnlockAll, "Unlock All", None),
-                Item(Action::Hide, "Hide", cmd(Key::Num3)),
-                Item(Action::ShowAll, "Show All", None),
+                Item(Action::Lock, "锁定", cmd(Key::Num2)),
+                Item(Action::UnlockAll, "全部解锁", None),
+                Item(Action::Hide, "隐藏", cmd(Key::Num3)),
+                Item(Action::ShowAll, "全部显示", None),
                 Sep,
-                Item(Action::BreakIntoColumns, "Break into Columns", None),
-                Item(Action::UseAsMotif, "Use as Motif", None),
+                Item(Action::BreakIntoColumns, "拆分为缎面针柱", None),
+                Item(Action::UseAsMotif, "设为图案", None),
                 Sub(
-                    "Path",
+                    "路径",
                     vec![
-                        Item(Action::OffsetPath, "Offset Path…", None),
-                        Item(Action::AddOutline, "Add Outline", None),
-                        Item(Action::RemoveOutline, "Remove Outline", None),
-                        Item(Action::OutlineStroke, "Outline Stroke", None),
-                        Item(Action::ReleaseCompound, "Release Compound Path", None),
-                        Item(Action::SimplifyPath, "Simplify…", None),
-                        Item(Action::RoundCorners, "Round Corners…", None),
-                        Item(Action::ReversePath, "Reverse Direction", None),
+                        Item(Action::OffsetPath, "偏移路径…", None),
+                        Item(Action::AddOutline, "添加轮廓线", None),
+                        Item(Action::RemoveOutline, "移除轮廓线", None),
+                        Item(Action::OutlineStroke, "描边转轮廓", None),
+                        Item(Action::ReleaseCompound, "拆分复合路径", None),
+                        Item(Action::SimplifyPath, "简化…", None),
+                        Item(Action::RoundCorners, "圆角…", None),
+                        Item(Action::ReversePath, "反转方向", None),
                         Sep,
-                        Item(Action::CleanUp, "Clean Up…", None),
+                        Item(Action::CleanUp, "清理…", None),
                     ],
                 ),
                 Sub(
-                    "Pathfinder",
+                    "路径运算",
                     Pathfinder::SHAPE_MODES
                         .iter()
                         .map(|&op| Item(Action::Pathfinder(op), op.label(), None))
@@ -363,151 +364,151 @@ pub fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                             Sep,
                             Item(
                                 Action::RepeatPathfinder,
-                                "Repeat Pathfinder",
+                                "重复上次路径运算",
                                 cmd(Key::Num4),
                             ),
                         ])
                         .collect(),
                 ),
                 Sep,
-                Item(Action::Group, "Group", cmd(Key::G)),
-                Item(Action::Ungroup, "Ungroup", cmd_shift(Key::G)),
+                Item(Action::Group, "编组", cmd(Key::G)),
+                Item(Action::Ungroup, "取消编组", cmd_shift(Key::G)),
                 Sep,
                 Sub(
-                    "Sewing Order",
+                    "刺绣顺序",
                     vec![
                         Item(
                             Action::BringToFront,
-                            "Sew Last (on Top)",
+                            "最后绣（最上层）",
                             cmd_shift(Key::CloseBracket),
                         ),
-                        Item(Action::BringForward, "Sew Later", cmd(Key::CloseBracket)),
-                        Item(Action::SendBackward, "Sew Earlier", cmd(Key::OpenBracket)),
-                        Item(Action::SendToBack, "Sew First", cmd_shift(Key::OpenBracket)),
+                        Item(Action::BringForward, "向后绣", cmd(Key::CloseBracket)),
+                        Item(Action::SendBackward, "向前绣", cmd(Key::OpenBracket)),
+                        Item(Action::SendToBack, "最先绣", cmd_shift(Key::OpenBracket)),
                         Sep,
-                        Item(Action::GroupColors, "Group Colors", None),
+                        Item(Action::GroupColors, "按线色编组", None),
                     ],
                 ),
                 Sub(
-                    "Thread Route",
+                    "走线路径",
                     vec![
-                        Item(Action::RouteThread, "Route Thread Along Path", None),
-                        Item(Action::EditRoute, "Edit Thread Route as Path", None),
-                        Item(Action::ClearRoute, "Clear Thread Route", None),
+                        Item(Action::RouteThread, "沿路径规划走线", None),
+                        Item(Action::EditRoute, "编辑走线路径", None),
+                        Item(Action::ClearRoute, "清除走线路径", None),
                     ],
                 ),
-                Item(Action::SimplifyDesign, "Simplify Design…", None),
+                Item(Action::SimplifyDesign, "简化图案…", None),
                 Sep,
-                Item(Action::TestSwatches, "Test Swatches…", None),
+                Item(Action::TestSwatches, "测试色样…", None),
             ],
         ),
         (
-            "Type",
+            "文字",
             vec![
-                Item(Action::AddText, "Add Text…", None),
-                Item(Action::TypeOnPath, "Type on a Path", None),
+                Item(Action::AddText, "添加文字…", None),
+                Item(Action::TypeOnPath, "沿路径排列文字", None),
                 Sep,
                 Sub(
-                    "Change Case",
+                    "更改大小写",
                     vec![
                         Item(
                             Action::ChangeCase(zigzag::document::Case::Upper),
-                            "UPPERCASE",
+                            "全部大写",
                             None,
                         ),
                         Item(
                             Action::ChangeCase(zigzag::document::Case::Lower),
-                            "lowercase",
+                            "全部小写",
                             None,
                         ),
                         Item(
                             Action::ChangeCase(zigzag::document::Case::Title),
-                            "Title Case",
+                            "首字母大写",
                             None,
                         ),
                         Item(
                             Action::ChangeCase(zigzag::document::Case::AsTyped),
-                            "As Typed",
+                            "保持原样",
                             None,
                         ),
                     ],
                 ),
                 Sub(
-                    "Align",
+                    "对齐",
                     vec![
                         Item(
                             Action::AlignText(zigzag::document::Align::Left),
-                            "Left",
+                            "左对齐",
                             None,
                         ),
                         Item(
                             Action::AlignText(zigzag::document::Align::Center),
-                            "Center",
+                            "居中",
                             None,
                         ),
                         Item(
                             Action::AlignText(zigzag::document::Align::Right),
-                            "Right",
+                            "右对齐",
                             None,
                         ),
                     ],
                 ),
                 Sep,
-                Item(Action::CreateOutlines, "Create Outlines", cmd_shift(Key::O)),
-                Item(Action::ConvertToText, "Convert to Text", None),
+                Item(Action::CreateOutlines, "转为轮廓路径", cmd_shift(Key::O)),
+                Item(Action::ConvertToText, "转回文字", None),
             ],
         ),
         (
-            "View",
+            "视图",
             vec![
-                Item(Action::ZoomIn, "Zoom In", cmd(Key::Equals)),
-                Item(Action::ZoomOut, "Zoom Out", cmd(Key::Minus)),
-                Item(Action::ZoomFit, "Zoom to Fit", cmd(Key::Num0)),
+                Item(Action::ZoomIn, "放大", cmd(Key::Equals)),
+                Item(Action::ZoomOut, "缩小", cmd(Key::Minus)),
+                Item(Action::ZoomFit, "适合窗口", cmd(Key::Num0)),
                 Sep,
-                Item(Action::ToggleStitchLines, "Stitch Lines", cmd(Key::Y)),
-                Item(Action::ToggleGrid, "Grid", cmd(Key::Quote)),
-                Item(Action::ToggleSmartGuides, "Smart Guides", cmd(Key::U)),
+                Item(Action::ToggleStitchLines, "针迹线", cmd(Key::Y)),
+                Item(Action::ToggleGrid, "网格", cmd(Key::Quote)),
+                Item(Action::ToggleSmartGuides, "智能参考线", cmd(Key::U)),
                 Sub(
-                    "Units",
+                    "单位",
                     crate::units::Unit::ALL
                         .iter()
                         .map(|&u| Item(Action::Units(u), u.label(), None))
                         .collect(),
                 ),
-                Item(Action::ToggleTaskBar, "Contextual Task Bar", None),
-                Item(Action::TogglePoints, "Needle Points", None),
-                Item(Action::ToggleJumps, "Jump Stitches", None),
-                Item(Action::ToggleDensity, "Density Map", None),
-                Item(Action::ToggleOrder, "Sewing Order", None),
+                Item(Action::ToggleTaskBar, "上下文工具栏", None),
+                Item(Action::TogglePoints, "落针点", None),
+                Item(Action::ToggleJumps, "跳针", None),
+                Item(Action::ToggleDensity, "针迹密度图", None),
+                Item(Action::ToggleOrder, "刺绣顺序", None),
                 Sep,
-                Item(Action::PlayPause, "Play Stitch-Out", plain(Key::Space)),
+                Item(Action::PlayPause, "播放刺绣过程", plain(Key::Space)),
             ],
         ),
         (
-            "Window",
+            "窗口",
             vec![
-                Item(Action::ToggleLeftDock, "Left Dock", None),
-                Item(Action::ToggleRightDock, "Panels", None),
-                Item(Action::IconicPanels, "Collapse Panels to Icons", None),
-                Item(Action::ResetPanels, "Reset Panels", None),
-                Item(Action::AskAgent, "Ask Agent…", cmd(Key::K)),
+                Item(Action::ToggleLeftDock, "左侧工具栏", None),
+                Item(Action::ToggleRightDock, "面板", None),
+                Item(Action::IconicPanels, "折叠为图标", None),
+                Item(Action::ResetPanels, "重置面板布局", None),
+                Item(Action::AskAgent, "询问 AI 助手…", cmd(Key::K)),
                 Sep,
                 // (Also ⌃Tab and ⌃⇧Tab.)
-                Item(Action::NextTab, "Next Document", None),
-                Item(Action::PreviousTab, "Previous Document", None),
+                Item(Action::NextTab, "下一个文档", None),
+                Item(Action::PreviousTab, "上一个文档", None),
                 Sep,
-                Item(Action::Panel(PanelId::Objects), "Layers", None),
-                Item(Action::ShowIssues, "Issues", None),
-                Item(Action::Panel(PanelId::Stitch), "Stitch", None),
-                Item(Action::Panel(PanelId::Transform), "Transform", None),
-                Item(Action::Panel(PanelId::Lettering), "Lettering", None),
-                Item(Action::Panel(PanelId::Threads), "Threads", None),
-                Item(Action::Panel(PanelId::Document), "Document", None),
-                Item(Action::Panel(PanelId::Agent), "Agent", None),
+                Item(Action::Panel(PanelId::Objects), "图层", None),
+                Item(Action::ShowIssues, "问题检查", None),
+                Item(Action::Panel(PanelId::Stitch), "针法", None),
+                Item(Action::Panel(PanelId::Transform), "变换", None),
+                Item(Action::Panel(PanelId::Lettering), "文字", None),
+                Item(Action::Panel(PanelId::Threads), "线色", None),
+                Item(Action::Panel(PanelId::Document), "文档", None),
+                Item(Action::Panel(PanelId::Agent), "AI 助手", None),
             ],
         ),
         (
-            "Help",
+            "帮助",
             // (On a Mac, Check for Updates is in the ZigZag menu: see
             // `native_menu`.)
             {
@@ -517,10 +518,10 @@ pub fn menus() -> Vec<(&'static str, Vec<Entry>)> {
                     vec![UPDATES_ITEM, Sep]
                 };
                 help.extend([
-                    Item(Action::GitHub, "ZigZag on GitHub", None),
-                    Item(Action::ReportIssue, "Report an Issue…", None),
-                    Item(Action::ContactSupport, "Contact Support…", None),
-                    Item(Action::CrashLogs, "Show Crash Logs", None),
+                    Item(Action::GitHub, "ZigZag 项目主页", None),
+                    Item(Action::ReportIssue, "报告问题…", None),
+                    Item(Action::ContactSupport, "联系支持…", None),
+                    Item(Action::CrashLogs, "查看崩溃日志", None),
                 ]);
                 // (On a Mac, About is in the ZigZag menu too.)
                 if !cfg!(target_os = "macos") {
@@ -561,19 +562,19 @@ pub fn issue_url() -> String {
 
 /// Tools, with their single-key shortcuts (handled with the rest).
 pub const TOOLS: [(Tool, &str, Key); 12] = [
-    (Tool::Select, "Select", Key::V),
-    (Tool::Direct, "Direct Selection", Key::A),
-    (Tool::Hand, "Hand", Key::H),
-    (Tool::Pen, "Pen", Key::P),
-    (Tool::Brush, "Brush", Key::B),
-    (Tool::Shape, "Shape", Key::M),
-    (Tool::Angle, "Fill Angle", Key::G),
-    (Tool::Measure, "Measure", Key::I),
-    (Tool::Text, "Type", Key::T),
+    (Tool::Select, "选择", Key::V),
+    (Tool::Direct, "直接选择", Key::A),
+    (Tool::Hand, "抓手", Key::H),
+    (Tool::Pen, "钢笔", Key::P),
+    (Tool::Brush, "画笔", Key::B),
+    (Tool::Shape, "形状", Key::M),
+    (Tool::Angle, "填针角度", Key::G),
+    (Tool::Measure, "测量", Key::I),
+    (Tool::Text, "文字", Key::T),
     // (In groups: the tool strip shows them in their group's slot.)
-    (Tool::Lasso, "Lasso", Key::Q),
-    (Tool::Knife, "Knife", Key::K),
-    (Tool::Eyedropper, "Eyedropper", Key::E),
+    (Tool::Lasso, "套索", Key::Q),
+    (Tool::Knife, "切刀", Key::K),
+    (Tool::Eyedropper, "吸管", Key::E),
 ];
 
 fn walk(entries: &[Entry], out: &mut Vec<(Action, &'static str, Option<Sc>)>) {
@@ -603,16 +604,16 @@ pub fn all_actions() -> Vec<(Action, &'static str, Option<Sc>)> {
 }
 
 /// About ZigZag: the app menu's on a Mac, the foot of Help elsewhere.
-pub const ABOUT_ITEM: Entry = Item(Action::About, "About ZigZag", None);
+pub const ABOUT_ITEM: Entry = Item(Action::About, "关于 ZigZag", None);
 
 /// Check for Updates…: the app menu's on a Mac, the head of Help elsewhere.
-pub const UPDATES_ITEM: Entry = Item(Action::CheckForUpdates, "Check for Updates…", None);
+pub const UPDATES_ITEM: Entry = Item(Action::CheckForUpdates, "检查更新…", None);
 
 /// Settings…, ⌘, : the app menu's on a Mac, at the foot of Edit elsewhere.
-pub const SETTINGS_ITEM: Entry = Item(Action::Settings, "Settings…", cmd(Key::Comma));
+pub const SETTINGS_ITEM: Entry = Item(Action::Settings, "设置…", cmd(Key::Comma));
 
 /// Quit ZigZag, ⌘Q: the app menu's on a Mac, at the foot of File elsewhere.
-pub const QUIT_ITEM: Entry = Item(Action::Quit, "Quit ZigZag", cmd(Key::Q));
+pub const QUIT_ITEM: Entry = Item(Action::Quit, "退出 ZigZag", cmd(Key::Q));
 
 /// Locked, or hidden: the Layers list's two columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -698,6 +699,7 @@ impl Studio {
             | Action::FitToHoop
             | Action::CleanUp
             | Action::SimplifyDesign => !self.doc.shapes.is_empty(),
+            Action::Export("emb") => has_design && self.emb_export.is_none(),
             Action::Export(_) | Action::PrintWorksheet | Action::PlayPause => has_design,
             Action::Share => !self.doc.shapes.is_empty(),
             // (Only for a machine ZigZag sends to.)
@@ -1304,16 +1306,16 @@ mod tests {
                 |ui, s: &mut crate::app::Studio| s.menu_bar(ui),
                 crate::app::Studio::with_file(None, None),
             );
-        h.get_by_label("View").click();
+        h.get_by_label(crate::locale::tr("View").as_ref()).click();
         h.run_steps(4);
         // A checked toggle, an unchecked one and a submenu: one column.
-        let grid = text_left(&h, "Grid").expect("Grid is drawn");
-        let guides = text_left(&h, "Smart Guides").expect("Smart Guides is drawn");
-        let units = text_left(&h, "Units").expect("Units is drawn");
+        let grid = text_left(&h, crate::locale::tr("Grid").as_ref()).expect("Grid is drawn");
+        let guides = text_left(&h, crate::locale::tr("Smart Guides").as_ref()).expect("Smart Guides is drawn");
+        let units = text_left(&h, crate::locale::tr("Units").as_ref()).expect("Units is drawn");
         assert!((grid - guides).abs() < 0.5, "Grid at {grid}, Smart Guides at {guides}");
         assert!((grid - units).abs() < 0.5, "Grid at {grid}, the Units submenu at {units}");
         // With room for the check mark before them.
-        let left = h.get_by_label("View").rect().left() as f32;
+        let left = h.get_by_label(crate::locale::tr("View").as_ref()).rect().left() as f32;
         assert!(grid > left + MENU_CHECK, "no room for a check: {grid} vs {left}");
     }
 
@@ -1340,12 +1342,12 @@ mod tests {
         let mut h = egui_kittest::Harness::builder()
             .with_size(egui::Vec2::new(900.0, 700.0))
             .build_ui_state(|ui, s: &mut crate::app::Studio| s.menu_bar(ui), s);
-        h.get_by_label("File").click();
+        h.get_by_label(crate::locale::tr("File").as_ref()).click();
         h.run_steps(4);
-        h.get_by_label("Open Recent").click();
+        h.get_by_label(crate::locale::tr("Open Recent").as_ref()).click();
         h.run_steps(4);
-        h.get_by_label("Clear Menu");
-        h.get_by_label("one.svg").click();
+        h.get_by_label(crate::locale::tr("Clear Menu").as_ref());
+        h.get_by_label(crate::locale::tr("one.svg").as_ref()).click();
         h.run_steps(4);
         // Its tab is in front, and it's the newest on the list now.
         let s = h.state_mut();
@@ -1364,7 +1366,7 @@ mod tests {
     #[test]
     fn help_reports_an_issue_on_github_saying_which_zigzag() {
         let help = menus().pop().unwrap();
-        assert_eq!(help.0, "Help");
+        assert_eq!(help.0, crate::locale::tr("Help"));
         let has = |a: Action| help.1.iter().any(|e| matches!(e, Item(x, _, _) if *x == a));
         assert!(has(Action::ReportIssue) && has(Action::GitHub) && has(Action::CrashLogs));
         assert!(has(Action::ContactSupport));

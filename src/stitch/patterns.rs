@@ -379,6 +379,8 @@ pub fn tartan(
                     // (As the cells are: on the canvas's grid.)
                     origin: P::default(),
                     pattern: None,
+                    exit_target: None,
+                    feather: 0.0,
                 };
                 let rows: Vec<Polyline> = tatami(&clipped, FillRule::EvenOdd, &fp)
                     .into_iter()

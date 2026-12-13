@@ -66,6 +66,8 @@ pub struct Tab {
     pub(crate) chat: crate::agent::Chat,
     /// What the agent deleted from it (see `Studio::deleted_names`).
     deleted_names: Vec<String>,
+    /// Source image & trace options if this tab was traced from an image.
+    trace_source: Option<crate::trace_ui::TraceSource>,
 }
 
 impl Tab {
@@ -96,6 +98,7 @@ impl Tab {
             plan: Default::default(),
             chat: Default::default(),
             deleted_names: Vec::new(),
+            trace_source: None,
         }
     }
 
@@ -251,6 +254,7 @@ impl Studio {
         swap(&mut self.player, &mut t.player);
         swap(&mut self.plan_cache, &mut t.plan_cache);
         swap(&mut self.deleted_names, &mut t.deleted_names);
+        swap(&mut self.trace_source, &mut t.trace_source);
         self.session.swap_doc(&mut t.saved, &mut t.rec, &mut t.plan);
         self.agent.swap_chat(&mut t.chat);
     }
@@ -660,7 +664,7 @@ impl Studio {
             let xr =
                 Rect::from_center_size(Pos2::new(x_center, draw.center().y), Vec2::splat(16.0));
             let xresp = ui.interact(xr, ui.scope_id().with(("doc-tab-x", i)), Sense::click());
-            let xresp = xresp.on_hover_text("Close Tab");
+            let xresp = xresp.on_hover_text(crate::locale::tr("Close Tab").into_owned());
             xresp.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Close {name}"))
             });
@@ -724,12 +728,12 @@ impl Studio {
                 self.tabs.drag = Some((i, pt.x - r.left()));
             }
             resp.context_menu(|ui| {
-                if ui.button("Close Tab").clicked() {
+                if ui.button(crate::locale::tr("Close Tab").into_owned()).clicked() {
                     op = Some(TabOp::Close(i));
                     ui.close();
                 }
                 if ui
-                    .add_enabled(infos.len() > 1, egui::Button::new("Close Other Tabs"))
+                    .add_enabled(infos.len() > 1, egui::Button::new(crate::locale::tr("Close Other Tabs").into_owned()))
                     .clicked()
                 {
                     op = Some(TabOp::CloseOthers(i));
@@ -737,7 +741,7 @@ impl Studio {
                 }
                 if let Some(path) = &infos[i].path {
                     ui.separator();
-                    if ui.button("Copy Path").clicked() {
+                    if ui.button(crate::locale::tr("Copy Path").into_owned()).clicked() {
                         ui.ctx().copy_text(path.display().to_string());
                         ui.close();
                     }
@@ -776,7 +780,7 @@ impl Studio {
             .shrink2(Vec2::new(3.0, 4.0));
         let presp = ui
             .interact(plus, ui.scope_id().with("doc-tab-new"), Sense::click())
-            .on_hover_text("New Document (⌘N)");
+            .on_hover_text(crate::locale::tr("New Document (⌘N)").into_owned());
         presp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "New Tab"));
         if presp.hovered() {
             painter.rect_filled(plus, 5.0, p.hover);
@@ -799,7 +803,7 @@ impl Studio {
             .shrink2(Vec2::new(3.0, 4.0));
             let mresp = ui
                 .interact(more, ui.scope_id().with("doc-tabs-more"), Sense::click())
-                .on_hover_text("Show All Open Documents");
+                .on_hover_text(crate::locale::tr("Show All Open Documents").into_owned());
             mresp.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, "All open documents")
             });
@@ -1117,9 +1121,9 @@ mod tests {
         h.key_press_modifiers(Modifiers::COMMAND, Key::Q);
         h.run_steps(3);
         assert_eq!(h.state().tabs.quit, Quit::Asking);
-        h.get_by_label("Do you want to save the changes you made to “a”?");
+        h.get_by_label(crate::locale::tr("Do you want to save the changes you made to “a”?").as_ref());
         // Cancel: still here, nothing saved.
-        h.get_by_label("Cancel").click();
+        h.get_by_label(crate::locale::tr("Cancel").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().tabs.quit, Quit::No);
         assert_eq!(h.state().unsaved_tabs(), [0]);
@@ -1131,7 +1135,7 @@ mod tests {
         h.run_steps(2);
         // Don't Save: it quits; the file is as it was, and the changes
         // are the session's to bring back.
-        h.get_by_label("Don't Save").click();
+        h.get_by_label(crate::locale::tr("Don't Save").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().tabs.quit, Quit::Go);
         assert!(h.state_mut().may_close(), "no second question");
@@ -1144,9 +1148,9 @@ mod tests {
         assert_eq!(h.state().unsaved_tabs(), [0, 2]);
         h.state_mut().request_quit();
         h.run_steps(3);
-        h.get_by_label("2 documents have changes that aren't saved. Save them before quitting?");
+        h.get_by_label(crate::locale::tr("2 documents have changes that aren't saved. Save them before quitting?").as_ref());
         let c_before = std::fs::read_to_string(&c).unwrap();
-        h.get_by_label("Save All").click();
+        h.get_by_label(crate::locale::tr("Save All").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().tabs.quit, Quit::Go);
         assert!(h.state().unsaved_tabs().is_empty());
@@ -1397,7 +1401,7 @@ mod tests {
         h.run_steps(3);
         assert_ne!(h.state().design.stitch_count(), badge);
         // Click the badge's tab.
-        h.get_by_label("badge tab").click();
+        h.get_by_label(crate::locale::tr("badge tab").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().doc.name, "badge");
         assert_eq!(h.state().design.stitch_count(), badge, "its own stitches");
@@ -1408,12 +1412,12 @@ mod tests {
         h.run_steps(3);
         assert_eq!(h.state().doc.name, "a");
         // Its ×.
-        h.get_by_label("Close a").click();
+        h.get_by_label(crate::locale::tr("Close a").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().tab_count(), 1);
         assert_eq!(h.state().doc.name, "badge");
         // + opens an empty one.
-        h.get_by_label("New Tab").click();
+        h.get_by_label(crate::locale::tr("New Tab").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().tab_count(), 2);
         assert!(h.state().tab_is_blank());

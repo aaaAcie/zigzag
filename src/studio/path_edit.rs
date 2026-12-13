@@ -2608,9 +2608,9 @@ mod tests {
         let d = h.state().layout.corner_dialog.as_ref().unwrap();
         assert!((d.radius - r / 10.0).abs() < 0.006, "{}", d.radius);
         assert_eq!(d.cut, 4, "the rounded corners are corners to round");
-        h.get_by_label("4 corners. Each rounds as far as its sides allow.");
+        h.get_by_label(crate::locale::tr("4 corners. Each rounds as far as its sides allow.").as_ref());
         // OK with nothing changed: nothing to undo.
-        h.get_by_label("OK").click();
+        h.get_by_label(crate::locale::tr("OK").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().undo.len(), 1);
         // A radius typed there is the handles' radius from then on.
@@ -2622,7 +2622,7 @@ mod tests {
         for got in radii(&h, 0) {
             assert!((got - 60.0).abs() < 0.05, "previewed: {got}");
         }
-        h.get_by_label("OK").click();
+        h.get_by_label(crate::locale::tr("OK").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().undo.len(), 2);
         for got in radii(&h, 0) {
@@ -2641,7 +2641,7 @@ mod tests {
         // Zero makes them sharp again: a plain square.
         h.state_mut().layout.corner_dialog.as_mut().unwrap().radius = 0.0;
         h.run_steps(3);
-        h.get_by_label("OK").click();
+        h.get_by_label(crate::locale::tr("OK").as_ref()).click();
         h.run_steps(3);
         assert_eq!(radii(&h, 0), vec![0.0; 4]);
         assert_eq!(h.state().doc.edit_path(0).unwrap()[0].anchors.len(), 4);
@@ -2651,9 +2651,9 @@ mod tests {
         h.state_mut()
             .run_action(crate::commands::Action::RoundCorners);
         h.run_steps(2);
-        h.get_by_label("Chamfer").click();
+        h.get_by_label(crate::locale::tr("Chamfer").as_ref()).click();
         h.run_steps(3);
-        h.get_by_label("OK").click();
+        h.get_by_label(crate::locale::tr("OK").as_ref()).click();
         h.run_steps(3);
         let p = h.state().doc.edit_path(0).unwrap();
         assert_eq!(p[0].anchors.len(), 8);
@@ -2677,14 +2677,14 @@ mod tests {
         h.run_steps(2);
         assert_eq!(h.state().doc.shapes.len(), 1, "Delete did nothing");
         // Chamfer instead, then OK.
-        h.get_by_label("Chamfer").click();
+        h.get_by_label(crate::locale::tr("Chamfer").as_ref()).click();
         h.run_steps(3);
         let p = h.state().doc.edit_path(0).unwrap();
         assert!(
             p[0].anchors.iter().all(|a| !a.has_handles()),
             "straight cuts"
         );
-        h.get_by_label("OK").click();
+        h.get_by_label(crate::locale::tr("OK").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().layout.corner_dialog.is_none());
         assert_eq!(h.state().undo.len(), 1);
@@ -2693,7 +2693,7 @@ mod tests {
         h.state_mut()
             .run_action(crate::commands::Action::RoundCorners);
         h.run_steps(3);
-        h.get_by_label("Cancel").click();
+        h.get_by_label(crate::locale::tr("Cancel").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().doc.edit_path(0).unwrap()[0].anchors.len(), 8);
         assert_eq!(h.state().undo.len(), 1);
@@ -2805,20 +2805,20 @@ mod tests {
     fn the_pen_slot_has_illustrators_flyout() {
         let mut h = square();
         // Hold the Pen down: the flyout opens; let go on a tool to take it.
-        let pen = h.get_by_label("Pen").rect().center();
+        let pen = h.get_by_label(crate::locale::tr("Pen").as_ref()).rect().center();
         h.hover_at(pen);
         h.run_steps(1);
         h.drag_at(pen);
         h.run_steps(40);
-        let item = h.get_by_label("Delete Anchor Point Tool").rect().center();
+        let item = h.get_by_label(crate::locale::tr("Delete Anchor Point Tool").as_ref()).rect().center();
         h.hover_at(item);
         h.run_steps(1);
         h.drop_at(item);
         h.run_steps(3);
         assert_eq!(h.state().tool, Tool::DeleteAnchor);
-        assert!(h.query_by_label("Pen Tool").is_none(), "closed");
+        assert!(h.query_by_label(crate::locale::tr("Pen Tool").as_ref()).is_none(), "closed");
         // The slot shows it now; Option-click steps to the next in the group.
-        let slot = h.get_by_label("Delete Anchor Point").rect().center();
+        let slot = h.get_by_label(crate::locale::tr("Delete Anchor Point").as_ref()).rect().center();
         h.event(egui::Event::ModifiersChanged(egui::Modifiers::ALT));
         h.hover_at(slot);
         h.run_steps(1);
@@ -2830,28 +2830,28 @@ mod tests {
         h.run_steps(1);
         assert_eq!(h.state().tool, Tool::Anchor);
         // Right-click for the flyout; tear the group off into a toolbar.
-        h.get_by_label("Anchor Point").click_secondary();
+        h.get_by_label(crate::locale::tr("Anchor Point").as_ref()).click_secondary();
         h.run_steps(2);
-        assert!(h.query_by_label("Add Anchor Point Tool").is_some());
-        h.get_by_label("Tear Off").click();
+        assert!(h.query_by_label(crate::locale::tr("Add Anchor Point Tool").as_ref()).is_some());
+        h.get_by_label(crate::locale::tr("Tear Off").as_ref()).click();
         h.run_steps(3);
         assert!(
-            h.query_by_label("Add Anchor Point Tool").is_none(),
+            h.query_by_label(crate::locale::tr("Add Anchor Point Tool").as_ref()).is_none(),
             "the flyout closed"
         );
         assert!(
-            h.query_by_label("Pen Tools").is_some(),
+            h.query_by_label(crate::locale::tr("Pen Tools").as_ref()).is_some(),
             "a toolbar of its own"
         );
-        h.get_all_by_label("Add Anchor Point")
+        h.get_all_by_label(crate::locale::tr("Add Anchor Point").as_ref())
             .last()
             .expect("the toolbar's button")
             .click();
         h.run_steps(2);
         assert_eq!(h.state().tool, Tool::AddAnchor);
-        h.get_by_label("Close Pen Tools").click();
+        h.get_by_label(crate::locale::tr("Close Pen Tools").as_ref()).click();
         h.run_steps(2);
-        assert!(h.query_by_label("Pen Tools").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Pen Tools").as_ref()).is_none());
     }
 
     #[test]

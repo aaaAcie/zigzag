@@ -711,8 +711,8 @@ impl crate::app::Studio {
         };
         let p = crate::theme::pal_ui(ui);
         let label = match self.updater.status() {
-            Status::Downloading { .. } | Status::Installing(_) => "Updating…",
-            _ => "Update",
+            Status::Downloading { .. } | Status::Installing(_) => "正在更新…",
+            _ => "更新",
         };
         let b = ui
             .add(
@@ -726,11 +726,11 @@ impl crate::app::Studio {
                 .min_size(egui::Vec2::new(0.0, 22.0)),
             )
             .on_hover_text(format!(
-                "ZigZag {} is available (you have {})",
+                "ZigZag 有新版本 {}（当前版本 {}）",
                 version_name(release.version),
                 env!("CARGO_PKG_VERSION")
             ));
-        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Update ZigZag"));
+        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "更新 ZigZag"));
         if b.clicked() {
             self.updater.open = true;
         }
@@ -766,46 +766,46 @@ impl crate::app::Studio {
                 ui.set_width(NOTES_W);
                 match &status {
                     Status::Idle | Status::Checking => {
-                        dialog::heading(ui, "Looking for updates…");
+                        dialog::heading(ui, "正在检查更新…");
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            dialog::body(ui, "Asking GitHub for ZigZag's latest release.");
+                            dialog::body(ui, "正在向 GitHub 查询 ZigZag 的最新版本。" );
                         });
                         dialog::buttons(ui, |ui| {
-                            close = dialog::secondary(ui, "Cancel").clicked();
+                            close = dialog::secondary(ui, "取消").clicked();
                         });
                     }
                     Status::UpToDate => {
-                        dialog::heading(ui, "ZigZag is up to date");
-                        dialog::body(ui, &format!("{here} is the newest version."));
+                        dialog::heading(ui, "已是最新版本");
+                        dialog::body(ui, &format!("当前版本 {here} 已是最新版本。"));
                         dialog::buttons(ui, |ui| {
-                            close = dialog::primary(ui, "OK", true).clicked();
+                            close = dialog::primary(ui, "知道了", true).clicked();
                         });
                     }
                     Status::Available(r) => {
                         dialog::heading(
                             ui,
-                            &format!("ZigZag {} is available", version_name(r.version)),
+                            &format!("发现 ZigZag 新版本 {}", version_name(r.version)),
                         );
-                        dialog::body(ui, &format!("You have {here}."));
+                        dialog::body(ui, &format!("当前版本：{here}。"));
                         notes(ui, &r.notes);
                         dialog::buttons(ui, |ui| {
                             if can_install && r.asset.is_some() {
-                                install = dialog::primary(ui, "Install and Relaunch", true)
-                                    .on_hover_text("Downloads it, checks it's signed by ZigZag's developer, puts it in place of this one and opens it. Your open documents come back.")
+                                install = dialog::primary(ui, "安装并重新打开", true)
+                                    .on_hover_text(crate::locale::tr("下载更新，验证开发者签名后替换当前版本并重新启动。已打开的文档会恢复。").into_owned())
                                     .clicked();
                             } else {
-                                download = dialog::primary(ui, "Download", true)
-                                    .on_hover_text("Opens the release on GitHub in your browser")
+                                download = dialog::primary(ui, "下载", true)
+                                    .on_hover_text(crate::locale::tr("在浏览器中打开 GitHub 版本发布页面").into_owned())
                                     .clicked();
                             }
-                            close = dialog::secondary(ui, "Later").clicked();
+                            close = dialog::secondary(ui, "稍后").clicked();
                         });
                     }
                     Status::Downloading { release, got } => {
                         dialog::heading(
                             ui,
-                            &format!("Downloading ZigZag {}…", version_name(release.version)),
+                            &format!("正在下载 ZigZag {}…", version_name(release.version)),
                         );
                         let of = release.asset.as_ref().map_or(0, |a| a.size);
                         ui.add(
@@ -819,24 +819,24 @@ impl crate::app::Studio {
                         );
                         dialog::body(ui, &megabytes(*got, of));
                         dialog::buttons(ui, |ui| {
-                            cancel = dialog::secondary(ui, "Cancel").clicked();
+                            cancel = dialog::secondary(ui, "取消").clicked();
                         });
                     }
                     Status::Installing(r) => {
                         dialog::heading(
                             ui,
-                            &format!("Installing ZigZag {}…", version_name(r.version)),
+                            &format!("正在安装 ZigZag {}…", version_name(r.version)),
                         );
                         ui.horizontal(|ui| {
                             ui.spinner();
                             dialog::body(
                                 ui,
-                                "Checking it and putting it in place. ZigZag will reopen.",
+                                "正在验证并安装更新，完成后 ZigZag 将重新打开。",
                             );
                         });
                     }
                     Status::Relaunch => {
-                        dialog::heading(ui, "Reopening ZigZag…");
+                        dialog::heading(ui, "正在重新打开 ZigZag…");
                     }
                     Status::Failed {
                         release: Some(r),
@@ -844,27 +844,27 @@ impl crate::app::Studio {
                     } => {
                         dialog::heading(
                             ui,
-                            &format!("ZigZag {} wasn't installed", version_name(r.version)),
+                            &format!("ZigZag {} 安装失败", version_name(r.version)),
                         );
                         dialog::body(ui, why);
                         dialog::buttons(ui, |ui| {
-                            download = dialog::primary(ui, "Download", true)
-                                .on_hover_text("Opens the release on GitHub in your browser")
+                            download = dialog::primary(ui, "下载", true)
+                                .on_hover_text(crate::locale::tr("在浏览器中打开 GitHub 版本发布页面").into_owned())
                                 .clicked();
-                            close = dialog::secondary(ui, "Close").clicked();
+                            close = dialog::secondary(ui, "关闭").clicked();
                             if can_install && r.asset.is_some() {
                                 again = dialog::apart(ui, |ui| {
-                                    dialog::secondary(ui, "Try Again").clicked()
+                                    dialog::secondary(ui, "重试").clicked()
                                 });
                             }
                         });
                     }
                     Status::Failed { release: None, why } => {
-                        dialog::heading(ui, "Couldn't look for updates");
+                        dialog::heading(ui, "无法检查更新");
                         dialog::body(ui, why);
                         dialog::buttons(ui, |ui| {
-                            close = dialog::primary(ui, "OK", true).clicked();
-                            again = dialog::secondary(ui, "Try Again").clicked();
+                            close = dialog::primary(ui, "知道了", true).clicked();
+                            again = dialog::secondary(ui, "重试").clicked();
                         });
                     }
                 }
@@ -933,7 +933,7 @@ fn notes(ui: &mut eframe::egui::Ui, markdown: &str) {
                             Note::Bullet(b) => {
                                 ui.horizontal_top(|ui| {
                                     ui.spacing_mut().item_spacing.x = crate::theme::space::S;
-                                    ui.label(egui::RichText::new("•").color(p.secondary));
+                                    ui.label(egui::RichText::new(crate::locale::tr("•").into_owned()).color(p.secondary));
                                     ui.add(
                                         egui::Label::new(
                                             egui::RichText::new(b).size(12.5).color(p.text),

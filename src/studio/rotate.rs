@@ -343,7 +343,7 @@ impl Studio {
             // as VectorCraft's field grid has it.)
             ui.horizontal(|ui| {
                 let secondary = crate::theme::pal_ui(ui).secondary;
-                let l = ui.label(egui::RichText::new("Angle").color(secondary));
+                let l = ui.label(egui::RichText::new(crate::locale::tr("Angle").into_owned()).color(secondary));
                 let r = ui
                     .add_sized(
                         [FIELD_W, 22.0],
@@ -354,7 +354,7 @@ impl Studio {
                             .suffix("°"),
                     )
                     .labelled_by(l.id)
-                    .on_hover_text("A positive angle turns clockwise, as in the Transform panel");
+                    .on_hover_text(crate::locale::tr("A positive angle turns clockwise, as in the Transform panel").into_owned());
                 // Its first field has the keyboard as it opens, as
                 // VectorCraft's does: type the angle, Return.
                 if d.fresh {
@@ -363,9 +363,9 @@ impl Studio {
                 }
             });
             ui.add_space(6.0);
-            ui.checkbox(&mut d.copy, "Copy (make a transformed copy)");
+            ui.checkbox(&mut d.copy, crate::locale::tr("Copy (make a transformed copy)").into_owned());
             ui.add_space(8.0 - ui.spacing().item_spacing.y);
-            ui.checkbox(&mut d.preview, "Preview");
+            ui.checkbox(&mut d.preview, crate::locale::tr("Preview").into_owned());
             dialog::buttons(ui, |ui| {
                 ok = dialog::primary(ui, "OK", true).clicked()
                     || ui.input(|i| i.key_pressed(Key::Enter));
@@ -712,10 +712,10 @@ mod tests {
             .unwrap()
             .angle = 45.0;
         h.run_steps(1);
-        h.get_by_label("Copy (make a transformed copy)").click();
+        h.get_by_label(crate::locale::tr("Copy (make a transformed copy)").as_ref()).click();
         h.run_steps(2);
         assert_eq!(h.state().doc.shapes.len(), n, "not until OK");
-        h.get_by_label("OK").click();
+        h.get_by_label(crate::locale::tr("OK").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().view_tools.rotate.dialog.is_none());
         assert_eq!(h.state().doc.shapes.len(), n + 1, "{}", h.state().status);
@@ -758,10 +758,10 @@ mod tests {
                 .run_action(crate::commands::Action::RotateDialog);
             h.run_steps(2);
             if copy {
-                h.get_by_label("Copy (make a transformed copy)").click();
+                h.get_by_label(crate::locale::tr("Copy (make a transformed copy)").as_ref()).click();
                 h.run_steps(1);
             }
-            h.get_by_label("OK").click();
+            h.get_by_label(crate::locale::tr("OK").as_ref()).click();
             h.run_steps(3);
             assert!(h.state().view_tools.rotate.dialog.is_none());
         }
@@ -778,7 +778,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .angle = -90.0;
-        h.get_by_label("OK").click();
+        h.get_by_label(crate::locale::tr("OK").as_ref()).click();
         h.run_steps(3);
         let turned = h.state().selection_bounds();
         assert!(near(turned.center(), b.center()));
@@ -830,7 +830,7 @@ mod tests {
         assert!(near(block(&h), b.center()));
         // Preview: the turn shows on the canvas, stitches and all, and
         // follows the angle; it's no edit yet.
-        h.get_by_label("Preview").click();
+        h.get_by_label(crate::locale::tr("Preview").as_ref()).click();
         h.run_steps(3);
         assert!(near(block(&h), turn(90.0)), "{:?}", block(&h));
         assert!(!h.state().dirty, "the stitches are planned for it");
@@ -844,14 +844,14 @@ mod tests {
         h.run_steps(3);
         assert!(near(block(&h), turn(30.0)), "{:?}", block(&h));
         // Copy as well: the block back where it was, a turned copy beside.
-        h.get_by_label("Copy (make a transformed copy)").click();
+        h.get_by_label(crate::locale::tr("Copy (make a transformed copy)").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().doc.shapes.len(), n + 1);
         assert!(near(block(&h), b.center()));
         assert_eq!(h.state().undo.len(), 0, "a preview is no edit");
         assert!(!h.state().modified);
         // Cancel: as it was.
-        h.get_by_label("Cancel").click();
+        h.get_by_label(crate::locale::tr("Cancel").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().view_tools.rotate.dialog.is_none());
         assert_eq!(h.state().doc.shapes.len(), n);
@@ -861,13 +861,13 @@ mod tests {
 
         // Escape does the same; unticking Preview takes the turn off show.
         open(&mut h, 90.0);
-        h.get_by_label("Preview").click();
+        h.get_by_label(crate::locale::tr("Preview").as_ref()).click();
         h.run_steps(3);
         assert!(near(block(&h), turn(90.0)));
-        h.get_by_label("Preview").click();
+        h.get_by_label(crate::locale::tr("Preview").as_ref()).click();
         h.run_steps(3);
         assert!(near(block(&h), b.center()), "preview off");
-        h.get_by_label("Preview").click();
+        h.get_by_label(crate::locale::tr("Preview").as_ref()).click();
         h.run_steps(3);
         h.key_press(Key::Escape);
         h.run_steps(3);
@@ -878,9 +878,9 @@ mod tests {
         // OK with the preview showing: the turn, as one undo step back to
         // the document as it was.
         open(&mut h, 90.0);
-        h.get_by_label("Preview").click();
+        h.get_by_label(crate::locale::tr("Preview").as_ref()).click();
         h.run_steps(3);
-        h.get_by_label("OK").click();
+        h.get_by_label(crate::locale::tr("OK").as_ref()).click();
         h.run_steps(3);
         assert!(near(block(&h), turn(90.0)));
         assert_eq!(h.state().undo.len(), 1);

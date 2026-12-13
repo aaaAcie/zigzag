@@ -41,6 +41,7 @@ mod layout;
 mod lettering;
 mod lights;
 mod link;
+mod locale;
 mod machine;
 mod machines;
 mod mcp;

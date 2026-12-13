@@ -576,7 +576,7 @@ pub fn tool_specs() -> Value {
                 "properties": {
                     "fabric": { "type": "string", "enum": fabrics, "description": "Fabric preset; sets default densities and compensation." },
                     "machine": { "type": "string", "description": "The machine the design is for: an id or name from list_machines, or \"none\". Sets the hoop to the machine's default (a design already in one of its hoops stays there) unless hoop is given too, sets min_stitch_mm and lock to the machine's (the usual ones if it has none) unless given too, and makes the machine's file format the default for export." },
-                    "min_stitch_mm": { "type": "number", "description": "No stitch shorter than this (0.1 to 1 mm; 0.1 is the usual), for machines that drop short stitches. Fill rows closer together than this are sewn in alternating passes and other short stitches merged, in the plan and in exported files. Choosing a machine sets it." },
+                    "min_stitch_mm": { "type": "number", "description": "Minimum stitch length (0.1 to 1 mm). Built-in machine profiles use 0.3 mm. Fill rows closer together than this are sewn in alternating passes and other short stitches merged, in the plan and in exported files. Choosing a machine sets it." },
                     "narrow_satin_mm": { "type": "number", "description": "Satins narrower than this on average (mm) get a too-narrow warning from the checks; 1 is the usual, 0 never warns. Set it to what sews cleanly on the fabric (0 to 3). Stitches don't depend on it." },
                     "lock": { "type": "object", "description": "The lock (tie-in and tie-off) stitches in exported files: style back (back and forth), triangle or none; each stitch's length (0.2 to 2 mm, never shorter than min_stitch_mm); how many (twos for back, threes for triangle). The usual is back, 0.4 mm, 4. Choosing a machine sets it.", "properties": { "style": { "type": "string", "enum": ["back", "triangle", "none"] }, "length_mm": { "type": "number" }, "count": { "type": "integer" } } },
                     "hoop": { "type": "string", "description": format!("The hoop's sewing field, width by height in mm. Standard hoops: {}. Any other size is a custom hoop, e.g. 150x220 (each side 10 to 1000 mm).", hoops.join(", ")) },
@@ -7085,6 +7085,10 @@ mod tests {
             "add_svg",
             &json!({ "svg": BADGE, "width_mm": 50.0, "replace": true }),
         ));
+        ok(s.run_tool(
+            "set_document",
+            &json!({ "machine": "none", "min_stitch_mm": 0.1 }),
+        ));
         let doc = |s: &mut Studio| ok(s.run_tool("get_design", &json!({})))["document"].clone();
         let d = doc(&mut s);
         assert_eq!(d["min_stitch_mm"], 0.1);
@@ -7119,12 +7123,11 @@ mod tests {
         };
         let (usual, n_usual) = shortest(&mut s);
         assert!(usual < 4.0, "the usual file has stitches under 0.4 mm");
-        // A machine that drops short stitches: none in the file, locks
-        // included, and about as many stitches as before.
+        // A machine profile applies its minimum to the file, including locks.
         ok(s.run_tool("set_document", &json!({ "machine": "melco-summit" })));
-        assert_eq!(doc(&mut s)["min_stitch_mm"], 0.4);
+        assert_eq!(doc(&mut s)["min_stitch_mm"], 0.3);
         let (min, n) = shortest(&mut s);
-        assert!(min >= 4.0, "a {min} stitch");
+        assert!(min >= 3.0, "a {min} stitch");
         assert!(n as f64 > n_usual as f64 * 0.97, "{n} of {n_usual}");
         // Given values win over the machine's, and a lock can change in part.
         let d = ok(s.run_tool(
@@ -7152,9 +7155,9 @@ mod tests {
         assert_eq!(d["lock"], json!({ "style": "none" }));
         let (_, without) = shortest(&mut s);
         assert!(without < with);
-        // A machine that says nothing of either puts the usual back.
+        // Selecting a built-in machine puts its minimum and the usual lock back.
         let d = ok(s.run_tool("set_document", &json!({ "machine": "brother-5x7" })));
-        assert_eq!(d["min_stitch_mm"], 0.1);
+        assert_eq!(d["min_stitch_mm"], 0.3);
         assert_eq!(d["lock"]["style"], "back");
         for bad in [
             json!({ "min_stitch_mm": 3 }),
@@ -7169,7 +7172,7 @@ mod tests {
             .iter()
             .find(|m| m["id"] == "melco-summit")
             .unwrap();
-        assert_eq!(melco["min_stitch_mm"], 0.4);
+        assert_eq!(melco["min_stitch_mm"], 0.3);
         assert!(melco["lock"].is_null());
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -63,6 +63,21 @@ pub struct SatinParams {
     /// and the stitch back (a true zigzag). Otherwise one goes straight
     /// across and the other takes the whole step.
     pub even: bool,
+    /// Auto-branching: when the column would otherwise exit at its far end,
+    /// walk a single center-run stitch out to the far end first and sew the
+    /// satin cover back to the entry point — burying the travel 100% beneath
+    /// a single clean satin layer.
+    pub return_to_start: bool,
+    /// Tier-2 Satin Auto-Branching entry point (e.g. arriving at the middle
+    /// junction M of the bottom bar of a `工` / inverted-T): start at M, walk a
+    /// buried single center-run to one end, sew that half back to M, then
+    /// continue seamlessly to the other end.
+    pub entry_near: Option<P>,
+    /// Tier-2 Satin Auto-Branching exit point (e.g. leaving from the middle
+    /// junction M of the top bar of a `T` / `工`, or returning to start B):
+    /// sew up to M, walk a buried single center-run to the far end, and sew
+    /// that half in reverse back to M.
+    pub exit_near: Option<P>,
 }
 
 /// The pattern a satin column's top stitches make (Ink/Stitch's satin,
@@ -996,6 +1011,15 @@ pub fn column_lapped(r: &Rails, p: &SatinParams, laps: &Laps) -> Polyline {
         at_end = !at_end;
     }
 
+    if p.return_to_start && p.exit_near.is_none() && !r.closed && !at_end {
+        let pass: Polyline = pairs(r, p.run_len)
+            .into_iter()
+            .map(|(a, b)| a.lerp(b, 0.5))
+            .collect();
+        out.extend(pass);
+        at_end = true;
+    }
+
     // Top stitching.
     let spacing = match p.style {
         SatinStyle::Zigzag => p.spacing * 3.0,
@@ -1019,6 +1043,95 @@ pub fn column_lapped(r: &Rails, p: &SatinParams, laps: &Laps) -> Polyline {
     if at_end {
         top.reverse();
     }
+
+    // Helper: buried single center-run pass along a slice of alternating rail
+    // stitches (spaced by `p.run_len`, ~2.5 mm).
+    let buried_center_run = |slice: &[P]| -> Polyline {
+        let mids: Polyline = slice
+            .chunks(2)
+            .map(|c| {
+                if c.len() == 2 {
+                    c[0].lerp(c[1], 0.5)
+                } else {
+                    c[0]
+                }
+            })
+            .collect();
+        if mids.len() <= 1 {
+            return mids;
+        }
+        crate::geom::resample_keep_corners(&mids, p.run_len.max(10.0))
+    };
+
+    // Tier-2 Satin Auto-Branching: interior entry (e.g. bottom bar of `工`)
+    // and/or interior/start exit (e.g. top bar of `T`/`工`, or L/Y return).
+    if !r.closed && top.len() >= 10 && (p.entry_near.is_some() || p.exit_near.is_some()) {
+        let rungs = top.len() / 2;
+        let closest_rung = |target: P| -> usize {
+            (0..rungs)
+                .map(|k| {
+                    let mid = top[2 * k].lerp(top[2 * k + 1], 0.5);
+                    (mid.dist(target), k)
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map_or(0, |(_, k)| k)
+        };
+
+        // Case 1: Interior entry at M (e.g. arriving from vertical stem at bottom bar of `工`).
+        let exit_needs_split = p
+            .exit_near
+            .is_some_and(|t| closest_rung(t) + 2 < rungs);
+        if let Some(entry_t) = p.entry_near
+            && !exit_needs_split
+        {
+            let m = closest_rung(entry_t);
+            if m >= 2 && m + 2 < rungs {
+                let split_idx = m * 2;
+                if out.is_empty() {
+                    let first = &top[..split_idx];
+                    let second = &top[split_idx..];
+                    let mut back = buried_center_run(first);
+                    back.reverse();
+                    out.extend(back);
+                    out.extend_from_slice(first);
+                    out.extend_from_slice(second);
+                    return out;
+                } else {
+                    // Underlay already starts at `top[0]`: prepend buried center-run
+                    // from M to `top[0]` so the needle still enters right at M and
+                    // buries the travel under the satin.
+                    let mut prefix = buried_center_run(&top[..split_idx]);
+                    prefix.reverse();
+                    prefix.extend(out);
+                    prefix.extend(top);
+                    return prefix;
+                }
+            }
+        }
+
+        // Case 2: Start or interior exit at M (e.g. top bar of `T`/`工` or L/Y branch).
+        if let Some(exit_t) = p.exit_near {
+            let m = closest_rung(exit_t);
+            if m < 2 {
+                // Target is at the entry end (`B`): buried center-run B→A,
+                // then reversed satin A→B exiting back at B.
+                out.extend(buried_center_run(&top));
+                out.extend(top.into_iter().rev());
+                return out;
+            } else if m + 2 < rungs {
+                // Target is at interior junction M (e.g. `T`/`工` top bar):
+                // sew L→M, buried center-run M→R, reversed satin R→M exiting at M!
+                let split_idx = m * 2;
+                let first = &top[..split_idx];
+                let second = &top[split_idx..];
+                out.extend_from_slice(first);
+                out.extend(buried_center_run(second));
+                out.extend(second.iter().rev().copied());
+                return out;
+            }
+        }
+    }
+
     out.extend(top);
     out
 }
@@ -1995,7 +2108,65 @@ mod tests {
             style: Default::default(),
             lean: 0.0,
             even: false,
+            return_to_start: false,
+            entry_near: None,
+            exit_near: None,
         }
+    }
+
+    #[test]
+    fn interior_exit_and_entry_enable_tier2_t_and_i_beam_branching() {
+        let rails = Rails {
+            a: vec![P::new(0.0, 0.0), P::new(200.0, 0.0)],
+            b: vec![P::new(0.0, 24.0), P::new(200.0, 24.0)],
+            closed: false,
+            sync: Vec::new(),
+        };
+        let mid = P::new(100.0, 12.0);
+        // Top bar of `T`/`工`: enters at x=0, exits right at midpoint x=100!
+        let mut p_exit = params(0);
+        p_exit.exit_near = Some(mid);
+        let top_bar = column(&rails, &p_exit);
+        assert!(top_bar.first().unwrap().x < 10.0);
+        assert!(
+            (top_bar.last().unwrap().x - 100.0).abs() <= 8.0,
+            "interior exit should finish right at midpoint x=100: last={:?}",
+            top_bar.last()
+        );
+        // Bottom bar of `工`: enters right at midpoint x=100, exits at x=200!
+        let mut p_entry = params(0);
+        p_entry.entry_near = Some(mid);
+        let bottom_bar = column(&rails, &p_entry);
+        assert!(
+            (bottom_bar.first().unwrap().x - 100.0).abs() <= 8.0,
+            "interior entry should start right at midpoint x=100: first={:?}",
+            bottom_bar.first()
+        );
+        assert!(bottom_bar.last().unwrap().x > 190.0);
+    }
+
+    #[test]
+    fn return_to_start_buries_center_run_and_exits_at_entry() {
+        let rails = Rails {
+            a: vec![P::new(0.0, 0.0), P::new(120.0, 0.0)],
+            b: vec![P::new(0.0, 24.0), P::new(120.0, 24.0)],
+            closed: false,
+            sync: Vec::new(),
+        };
+        let mut p = params(0);
+        let normal = column(&rails, &p);
+        assert!(
+            normal.last().unwrap().x > 100.0,
+            "normal satin without underlay exits at far end x=120"
+        );
+        p.return_to_start = true;
+        let branched = column(&rails, &p);
+        assert!(
+            branched.first().unwrap().x < 10.0 && branched.last().unwrap().x < 10.0,
+            "auto-branching satin enters and exits at B (x=0): first={:?} last={:?}",
+            branched.first(),
+            branched.last()
+        );
     }
 
     #[test]

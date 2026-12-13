@@ -76,11 +76,13 @@ pub fn color32(c: [u8; 3]) -> Color32 {
 }
 
 /// How stitches are drawn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum StitchView {
     /// Shaded thread, close to how it will look sewn.
     #[default]
     Thread,
+    /// Stitches lit as thread on woven fabric, without jump guides.
+    Finished,
     /// Thin lines and needle points in a color that stands out from the
     /// fabric: shows stitch direction and type at a glance.
     Lines,
@@ -161,17 +163,191 @@ fn thread_segment(out: &mut Vec<egui::Shape>, a: Pos2, b: Pos2, w: f32, shade: &
     out.push(egui::Shape::line_segment([a, b], Stroke::new(w, shade[0])));
     out.push(egui::Shape::line_segment(
         [a, b],
-        Stroke::new(w * 0.72, shade[1]),
+        Stroke::new(w * 0.78, shade[1]),
     ));
     // Light from the top left: the highlight sits on that side of the thread.
     let n = Vec2::new(-u.y, u.x);
     let n = if n.x + n.y > 0.0 { -n } else { n };
-    let off = n * (w * 0.14);
-    let (ha, hb) = (a.lerp(b, 0.15) + off, a.lerp(b, 0.85) + off);
+    let off = n * (w * 0.13);
+    let (ha, hb) = (a.lerp(b, 0.12) + off, a.lerp(b, 0.88) + off);
     out.push(egui::Shape::line_segment(
         [ha, hb],
-        Stroke::new((w * 0.22).max(0.8), shade[2]),
+        Stroke::new((w * 0.30).max(0.9), shade[2]),
     ));
+}
+
+/// Render the cast shadow, twisted spun-yarn core, and fuzzy fibers of one sewn stitch.
+fn finished_segment(
+    out: &mut Vec<egui::Shape>,
+    a: Pos2,
+    b: Pos2,
+    w: f32,
+    thread: [u8; 3],
+    source: &[P],
+) {
+    let (a, b) = if (a.x, a.y) <= (b.x, b.y) {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let d = b - a;
+    let len = d.length();
+    if len < 0.5 {
+        return;
+    }
+    // Use design coordinates so the fibers do not shimmer when panning,
+    // zooming, or extending the stitch player.
+    let mut seed = (source[0].x.to_bits() ^ source[1].x.to_bits()).rotate_left(17)
+        ^ (source[0].y.to_bits() ^ source[1].y.to_bits());
+    let mut sample = || {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (seed >> 40) as f32 / 16_777_216.0
+    };
+    let phase = sample() * std::f32::consts::TAU;
+    let bow = (sample() - 0.5) * 0.13;
+    // Subtle per-stitch tension & dye-lot variation so parallel rows feel hand-sewn.
+    let tone_jitter = 0.94 + 0.12 * sample();
+    let u = d / len;
+    let n = Vec2::new(-u.y, u.x);
+    let side_light = n.dot(Vec2::new(-0.65, -0.76));
+    // Parallel threads catch the same directional light; as stitch angle turns,
+    // whole lobes shift softly in sheen like real spun embroidery yarn.
+    let gloss = 0.45 + 0.55 * side_light.abs();
+    let peak = thread.into_iter().max().unwrap_or(0).max(1) as f32;
+    let tint_light = [
+        (128.0 + 127.0 * f32::from(thread[0]) / peak).min(255.0) as u8,
+        (124.0 + 131.0 * f32::from(thread[1]) / peak).min(255.0) as u8,
+        (114.0 + 141.0 * f32::from(thread[2]) / peak).min(255.0) as u8,
+    ];
+    // Plump spun yarn spreads gently under tension to nestle against neighbors.
+    let radius = w * (0.55 + 0.06 * sample());
+    let lift_len = (0.62 * w).min(len * 0.34);
+    let steps = ((len / w * 4.5).ceil() as u32).clamp(8, 28);
+    let fibers = if len < w * 0.55 {
+        0
+    } else {
+        (len / w * 1.7).ceil().clamp(2.0, 8.0) as usize
+    };
+    const ACROSS: [f32; 11] = [
+        -1.36, -1.08, -0.84, -0.58, -0.30, 0.0, 0.30, 0.58, 0.84, 1.08, 1.36,
+    ];
+    let stride = ACROSS.len() as u32;
+    let mut mesh = egui::Mesh::default();
+    let shadow_verts = 5usize;
+    mesh.vertices
+        .reserve(shadow_verts + ((steps + 1) * stride) as usize + 5 * fibers);
+    mesh.indices
+        .reserve(12 + (steps * (stride - 1) * 6) as usize + 9 * fibers);
+    let center = |t: f32| a.lerp(b, t) + n * radius * (4.0 * t * (1.0 - t)) * bow;
+    let lift = |t: f32| (t.min(1.0 - t) * len / lift_len).clamp(0.0, 1.0).sqrt();
+
+    // Soft directional cast shadow onto the cloth and lower stitch layers so
+    // layered needle-painting and raised satins pop in genuine 3D relief.
+    let shadow_off = Vec2::new(0.40, 0.48) * radius;
+    let sh_w = radius * 1.25;
+    let sh_core = Color32::from_rgba_unmultiplied(18, 14, 10, 52);
+    let sh_zero = Color32::TRANSPARENT;
+    let mid = center(0.5) + shadow_off;
+    let sh_a = a + shadow_off * 0.35;
+    let sh_b = b + shadow_off * 0.35;
+    mesh.colored_vertex(sh_a, sh_zero); // 0
+    mesh.colored_vertex(mid - n * sh_w, sh_zero); // 1
+    mesh.colored_vertex(mid, sh_core); // 2
+    mesh.colored_vertex(mid + n * sh_w, sh_zero); // 3
+    mesh.colored_vertex(sh_b, sh_zero); // 4
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    mesh.add_triangle(4, 2, 1);
+    mesh.add_triangle(4, 3, 2);
+
+    let body_base = mesh.vertices.len() as u32;
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let arch = lift(t);
+        let twist = phase + t * len / w * 4.6;
+        let slub = 1.0 + 0.055 * (twist * 0.58).sin() + 0.030 * (twist * 1.31).cos();
+        let center = center(t);
+        for (j, &x) in ACROSS.iter().enumerate() {
+            let clamped = x.clamp(-1.0, 1.0);
+            let surface = (1.0 - clamped * clamped).max(0.0).sqrt();
+            // Soft velvet / spun-yarn wrapped diffuse (avoids harsh plastic tube look).
+            let wrap_light = (0.64 * surface + side_light * clamped * 0.46 + 0.16).clamp(0.0, 1.15);
+            // Tactile multi-ply helical twist + fine counter-spun fiber grain.
+            let strand = (twist + clamped * 2.55).sin();
+            let groove = 0.5 + 0.5 * strand;
+            let micro = (twist * 2.45 - clamped * 5.2).cos();
+            let ply_shade = 0.78 + 0.30 * groove + 0.065 * micro;
+            // Realistic needle-hole pinch & shadow where yarn dives into cloth.
+            let hole_ao = 0.48 + 0.52 * arch;
+            let diffuse = (0.60 + 0.48 * wrap_light) * ply_shade * hole_ao * tone_jitter;
+            let base = thread.map(|v| (v as f32 * diffuse).clamp(0.0, 255.0) as u8);
+            // Soft cotton/wool fuzz rim scatter + warm gentle ply crest (no plastic glare).
+            let rim_fuzz = (1.0 - surface).powf(1.5) * (0.20 + 0.08 * groove) * arch;
+            let cross_light = (0.76 * surface + side_light * clamped * 0.46).max(0.0);
+            let sheen =
+                cross_light.powf(1.8) * gloss * (0.14 + 0.12 * groove) * arch + rim_fuzz;
+            let lit = mix(base, tint_light, sheen.clamp(0.0, 0.48));
+            let color = match j {
+                0 | 10 => Color32::TRANSPARENT,
+                1 | 9 => {
+                    // Soft woolly backlit fringe along the yarn contour.
+                    let dark_side = (-side_light * clamped).max(0.0);
+                    let fringe = if dark_side > 0.25 {
+                        mix(base, [0, 0, 0], 0.10 + 0.16 * dark_side)
+                    } else {
+                        mix(base, tint_light, 0.22)
+                    };
+                    Color32::from_rgba_unmultiplied(
+                        fringe.r(),
+                        fringe.g(),
+                        fringe.b(),
+                        (96.0 * arch) as u8,
+                    )
+                }
+                _ => {
+                    let coverage = if x.abs() > 0.80 { 0.90 } else { 1.0 };
+                    let alpha = 255.0 * coverage * (0.82 + 0.18 * arch);
+                    Color32::from_rgba_unmultiplied(lit.r(), lit.g(), lit.b(), alpha as u8)
+                }
+            };
+            let pos = center + n * x * radius * slub * (0.70 + 0.34 * arch);
+            mesh.colored_vertex(pos, color);
+            if i > 0 && j > 0 {
+                let v = body_base + i * stride + j as u32;
+                mesh.add_triangle(v - stride - 1, v - stride, v - 1);
+                mesh.add_triangle(v - 1, v - stride, v);
+            }
+        }
+    }
+    // Soft curled cotton/wool wisps hugging the yarn edge for genuine plush fuzz.
+    for i in 0..fibers {
+        let t = (i as f32 + 0.15 + sample() * 0.70) / fibers as f32;
+        let side = if sample() < 0.5 { -1.0 } else { 1.0 };
+        let along_dir = if sample() < 0.5 { -1.0 } else { 1.0 };
+        let h = lift(t);
+        let edge = n * side * radius * (0.74 + 0.28 * h);
+        let root = center(t) + edge * 0.80;
+        let sweep = u * radius * along_dir * (0.50 + 0.95 * sample());
+        let reach = edge * (0.20 + 0.36 * sample());
+        let bend = root + sweep * 0.52 + reach * 0.78;
+        let tip = root + sweep + reach;
+        let half_w = (radius * (0.045 + 0.035 * sample())).clamp(0.50, 1.45);
+        let width = (tip - root).normalized().rot90() * half_w;
+        let lit = mix(thread, tint_light, 0.22 + 0.26 * sample());
+        let tint = |alpha: f32| {
+            Color32::from_rgba_unmultiplied(lit.r(), lit.g(), lit.b(), (alpha * h) as u8)
+        };
+        let index = mesh.vertices.len() as u32;
+        mesh.colored_vertex(root - width, tint(88.0));
+        mesh.colored_vertex(root + width, tint(88.0));
+        mesh.colored_vertex(bend - width * 0.55, tint(58.0));
+        mesh.colored_vertex(bend + width * 0.55, tint(58.0));
+        mesh.colored_vertex(tip, Color32::TRANSPARENT);
+        mesh.add_triangle(index, index + 1, index + 2);
+        mesh.add_triangle(index + 2, index + 1, index + 3);
+        mesh.add_triangle(index + 2, index + 3, index + 4);
+    }
+    out.push(egui::Shape::mesh(mesh));
 }
 
 /// A tessellated stitch plan, kept between frames (see [`draw_design_cached`]).
@@ -311,7 +487,7 @@ pub fn draw_design_cached(
     let style_key = {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (view.scale.to_bits(), ppp.to_bits(), opt.thread_mm.to_bits()).hash(&mut h);
-        (opt.background, opt.view == StitchView::Lines).hash(&mut h);
+        (opt.background, opt.view).hash(&mut h);
         h.finish()
     };
     let origin = view.to_screen(rect, P::default());
@@ -591,9 +767,9 @@ fn design_shapes(
             .and_then(|(on, m)| on.get(k).copied().unwrap_or(false).then_some(*m));
         let base = color32(blk.color);
         let shade = [
-            mix(blk.color, [0, 0, 0], 0.5),
-            base,
-            mix(blk.color, [255, 255, 255], 0.45),
+            mix(blk.color, [0, 0, 0], 0.26),
+            mix(blk.color, [255, 255, 255], 0.06),
+            mix(blk.color, [255, 255, 255], 0.58),
         ];
         let line = contrasting(blk.color, opt.background);
         for run in &blk.runs {
@@ -638,7 +814,14 @@ fn design_shapes(
                         }
                     }
                 }
-                StitchView::Thread => {
+                StitchView::Finished if w * detail >= 0.75 => {
+                    for (s, source) in pts.windows(2).zip(run.pts.windows(2)) {
+                        if seen(s[0]) || seen(s[1]) {
+                            finished_segment(out, s[0], s[1], w, blk.color, source);
+                        }
+                    }
+                }
+                StitchView::Thread | StitchView::Finished => {
                     if pts.len() >= 2 {
                         out.push(egui::Shape::line(pts.clone(), Stroke::new(w, base)));
                     }
@@ -791,6 +974,7 @@ pub fn draw_hoop(
     label: &str,
     over: bool,
     cloth: Color32,
+    finished: bool,
 ) {
     let p = crate::theme::pal(painter.ctx());
     let a = view.to_screen(rect, P::new(-w_mm * 5.0, -h_mm * 5.0));
@@ -804,7 +988,17 @@ pub fn draw_hoop(
         color: Color32::from_black_alpha(if p.dark { 120 } else { 40 }),
     };
     painter.add(shadow.as_shape(r, radius));
-    painter.rect_filled(r, radius, cloth);
+    if finished && view.scale * detail(painter.ctx()) >= 2.5 {
+        let weave = fabric_texture(painter.ctx(), cloth);
+        // Eight crossed strands per tile at 0.22 mm pitch. The fabric pans and
+        // zooms with the hoop, rather than sliding behind the design.
+        let uv = Rect::from_min_size(Pos2::ZERO, r.size() / (1.76 * view.scale));
+        painter.add(
+            egui::epaint::RectShape::filled(r, radius, Color32::WHITE).with_texture(weave.id(), uv),
+        );
+    } else {
+        painter.rect_filled(r, radius, cloth);
+    }
     let edge = if over {
         p.error
     } else {
@@ -819,8 +1013,10 @@ pub fn draw_hoop(
     // Center mark, like the hoop's template sheet.
     let c = view.to_screen(rect, P::default());
     let s = Stroke::new(1.0, Color32::from_black_alpha(40));
-    painter.line_segment([c - Vec2::new(8.0, 0.0), c + Vec2::new(8.0, 0.0)], s);
-    painter.line_segment([c - Vec2::new(0.0, 8.0), c + Vec2::new(0.0, 8.0)], s);
+    if !finished {
+        painter.line_segment([c - Vec2::new(8.0, 0.0), c + Vec2::new(8.0, 0.0)], s);
+        painter.line_segment([c - Vec2::new(0.0, 8.0), c + Vec2::new(0.0, 8.0)], s);
+    }
     painter.text(
         r.left_top() + Vec2::new(2.0, -6.0),
         egui::Align2::LEFT_BOTTOM,
@@ -828,6 +1024,64 @@ pub fn draw_hoop(
         egui::FontId::proportional(11.0),
         if over { p.error } else { p.secondary },
     );
+}
+
+fn fabric_texture(ctx: &egui::Context, cloth: Color32) -> egui::TextureHandle {
+    let id = egui::Id::unique("finished-fabric");
+    if let Some((_, texture)) = ctx
+        .data(|d| d.get_temp::<(Color32, egui::TextureHandle)>(id))
+        .filter(|(color, _)| *color == cloth)
+    {
+        return texture;
+    }
+    // Natural woven cotton-linen canvas: 8 warp/weft yarns per tile with organic
+    // slub variation and subtle raw-cotton flecks so the background looks woven,
+    // not like a sterile digital checkerboard.
+    const SIZE: usize = 128;
+    const STRAND: usize = SIZE / 8;
+    let rgb = [cloth.r(), cloth.g(), cloth.b()];
+    let hash = |a: usize, b: usize| -> f32 {
+        let mut h = (a as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ (b as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        h ^= h >> 30;
+        h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        h ^= h >> 27;
+        ((h >> 40) as f32) / 16_777_216.0
+    };
+    let relief = |x: usize| (std::f32::consts::TAU * (x % STRAND) as f32 / STRAND as f32).cos();
+    let pixels = (0..SIZE * SIZE)
+        .map(|i| {
+            let (x, y) = (i % SIZE, i / SIZE);
+            let sx = x / STRAND;
+            let sy = y / STRAND;
+            let warp_var = 0.85 + 0.30 * hash(sx, 11);
+            let weft_var = 0.85 + 0.30 * hash(29, sy);
+            let (raised, recessed) = if (sx + sy) % 2 == 0 {
+                (relief(y) * weft_var, relief(x) * warp_var)
+            } else {
+                (relief(x) * warp_var, relief(y) * weft_var)
+            };
+            let grain = (hash(x, y) - 0.5) * 0.036;
+            let slub = if hash(sx * 7 + y / 4, sy * 13 + x / 4) > 0.965 {
+                -0.055
+            } else {
+                0.0
+            };
+            let level = raised * 0.068 + recessed * 0.026 + grain + slub;
+            mix(
+                rgb,
+                if level > 0.0 { [255, 252, 246] } else { [38, 30, 22] },
+                level.abs().min(0.25),
+            )
+        })
+        .collect();
+    let texture = ctx.load_texture(
+        "woven fabric",
+        egui::ColorImage::new([SIZE, SIZE], pixels),
+        egui::TextureOptions::LINEAR_REPEAT,
+    );
+    ctx.data_mut(|d| d.insert_temp(id, (cloth, texture.clone())));
+    texture
 }
 
 /// For a selected satin: its two rails and a few stitch directions, so you can

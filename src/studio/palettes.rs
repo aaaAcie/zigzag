@@ -306,7 +306,7 @@ impl Studio {
             );
             egui::Popup::menu(&resp).show(|ui| {
                 ui.set_min_width(200.0);
-                if ui.button("New Palette").clicked() {
+                if ui.button(crate::locale::tr("New Palette").into_owned()).clicked() {
                     self.palettes.create(None, Vec::new());
                     self.palettes.renaming = Some(self.palettes.name(self.palettes.source));
                 }
@@ -335,7 +335,7 @@ impl Studio {
                         }
                     }
                 });
-                if ui.button("New Palette from This Design").clicked() {
+                if ui.button(crate::locale::tr("New Palette from This Design").into_owned()).clicked() {
                     let colors = self.design_threads().into_iter().map(|t| t.0).collect();
                     let name = if self.doc.name.is_empty() {
                         None
@@ -346,10 +346,10 @@ impl Studio {
                 }
                 if let Source::Mine(k) = src {
                     ui.separator();
-                    if ui.button("Rename Palette").clicked() {
+                    if ui.button(crate::locale::tr("Rename Palette").into_owned()).clicked() {
                         self.palettes.renaming = Some(self.palettes.name(src));
                     }
-                    if ui.button("Delete Palette").clicked() {
+                    if ui.button(crate::locale::tr("Delete Palette").into_owned()).clicked() {
                         self.palettes.delete(k);
                     }
                 }
@@ -393,7 +393,7 @@ impl Studio {
                                 }
                                 r.context_menu(|ui| {
                                     if let Source::Mine(k) = src
-                                        && ui.button("Remove from Palette").clicked()
+                                        && ui.button(crate::locale::tr("Remove from Palette").into_owned()).clicked()
                                     {
                                         remove = Some((k, *c));
                                         ui.close();
@@ -433,7 +433,7 @@ impl Studio {
                                 );
                                 icons::paint(ui.painter(), r.shrink(size * 0.28), Icon::Plus, c);
                                 let resp = resp
-                                    .on_hover_text("Add the selection's thread to this palette");
+                                    .on_hover_text(crate::locale::tr("Add the selection's thread to this palette").into_owned());
                                 if resp.clicked()
                                     && let Some(cur) = current
                                 {

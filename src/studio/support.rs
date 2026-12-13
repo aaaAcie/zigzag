@@ -293,7 +293,7 @@ impl Studio {
                     .add_enabled(
                         !busy,
                         egui::TextEdit::multiline(&mut s.message)
-                            .hint_text("What happened, or what's on your mind")
+                            .hint_text(crate::locale::tr("What happened, or what's on your mind").into_owned())
                             .char_limit(MAX_MESSAGE)
                             .desired_rows(7)
                             .desired_width(w),
@@ -307,14 +307,14 @@ impl Studio {
                 ui.add_enabled(
                     !busy,
                     egui::TextEdit::singleline(&mut s.email)
-                        .hint_text("Optional")
+                        .hint_text(crate::locale::tr("Optional").into_owned())
                         .desired_width(w),
                 )
                 .labelled_by(mail.id);
                 // What goes with it, to see before it does.
                 ui.add_space(crate::theme::space::S);
                 egui::CollapsingHeader::new(
-                    egui::RichText::new("Sent with it: about this computer").size(12.0).color(p.secondary),
+                    egui::RichText::new(crate::locale::tr("Sent with it: about this computer").into_owned()).size(12.0).color(p.secondary),
                 )
                 .id_salt("support-details")
                 .show(ui, |ui| {
@@ -409,16 +409,16 @@ mod tests {
         h.state_mut().run_action(crate::commands::Action::ContactSupport);
         h.run_steps(3);
         // Nothing to send yet.
-        h.get_by_label("Send").click();
+        h.get_by_label(crate::locale::tr("Send").as_ref()).click();
         h.run_steps(2);
         assert!(h.state().support.sending.is_none(), "an empty message isn't sent");
-        h.get_by_label("Message").type_text("The S fans out.");
+        h.get_by_label(crate::locale::tr("Message").as_ref()).type_text("The S fans out.");
         h.run_steps(2);
-        h.get_by_label("Your email, to reply to").click();
+        h.get_by_label(crate::locale::tr("Your email, to reply to").as_ref()).click();
         h.run_steps(2);
-        h.get_by_label("Your email, to reply to").type_text("me@example.com");
+        h.get_by_label(crate::locale::tr("Your email, to reply to").as_ref()).type_text("me@example.com");
         h.run_steps(2);
-        h.get_by_label("Send").click();
+        h.get_by_label(crate::locale::tr("Send").as_ref()).click();
         h.run_steps(2);
         let req = got.join().unwrap();
         for _ in 0..200 {
@@ -442,10 +442,10 @@ mod tests {
             assert!(user.len() < 3 || !all.contains(&user), "no user name: {all}");
         }
         assert!(h.state().support.sent);
-        h.get_by_label("Thanks for writing");
+        h.get_by_label(crate::locale::tr("Thanks for writing").as_ref());
         // (Once the window has settled at its new, smaller size.)
         h.run_steps(4);
-        h.get_by_label("OK").click();
+        h.get_by_label(crate::locale::tr("OK").as_ref()).click();
         h.run_steps(4);
         assert!(!h.state().support.open);
     }

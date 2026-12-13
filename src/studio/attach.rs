@@ -68,7 +68,7 @@ pub fn show(ui: &mut egui::Ui, path: &Path, side: f32) -> egui::Response {
                     .corner_radius(6),
             )
         }
-        None => ui.label("(image)"),
+        None => ui.label(crate::locale::tr("(image)").into_owned()),
     }
 }
 

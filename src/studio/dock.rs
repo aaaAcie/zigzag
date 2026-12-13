@@ -1096,7 +1096,7 @@ impl Studio {
                     use crate::agent::AgentKind;
                     // Setup: installing and signing in, for any of them.
                     let setup = self.agent.setup_page();
-                    if ui.add(egui::Button::new("Setup").selected(setup)).clicked() {
+                    if ui.add(egui::Button::new(crate::locale::tr("Setup").into_owned()).selected(setup)).clicked() {
                         // (Leaving a sign-in for Setup stops it: Setup can
                         // start another.)
                         if matches!(self.agent.setup.step, crate::agent_setup::Step::SigningIn(_)) {
@@ -1149,7 +1149,7 @@ impl Studio {
                 },
                 if cresp.hovered() { p.text } else { p.secondary },
             );
-            if cresp.on_hover_text("Collapse to icons").clicked() {
+            if cresp.on_hover_text(crate::locale::tr("Collapse to icons").into_owned()).clicked() {
                 self.dock.iconic[side.side()] = true;
                 collapse_clicked = true;
             }
@@ -1211,7 +1211,7 @@ impl Studio {
                 },
             );
             if nresp
-                .on_hover_text("New chat: the agent forgets this conversation")
+                .on_hover_text(crate::locale::tr("New chat: the agent forgets this conversation").into_owned())
                 .clicked()
             {
                 self.agent.new_chat();
@@ -1243,7 +1243,7 @@ impl Studio {
                     p.secondary
                 },
             );
-            let hresp = hresp.on_hover_text("Earlier chats about this design");
+            let hresp = hresp.on_hover_text(crate::locale::tr("Earlier chats about this design").into_owned());
             let mut pick: Option<String> = None;
             egui::Popup::menu(&hresp)
                 .align(egui::RectAlign::BOTTOM_END)
@@ -1253,7 +1253,7 @@ impl Studio {
                     let chats = self.doc_chats();
                     if chats.is_empty() {
                         ui.label(
-                            egui::RichText::new("No earlier chats about this design yet.")
+                            egui::RichText::new(crate::locale::tr("No earlier chats about this design yet.").into_owned())
                                 .color(p.secondary),
                         );
                     }
@@ -1267,7 +1267,7 @@ impl Studio {
                         let text = format!("{title}  ·  {}", m.ago());
                         if ui
                             .add(egui::Button::new(text).selected(current).truncate())
-                            .on_hover_text(format!("{} · {} lines", m.agent.name(), m.entries))
+                            .on_hover_text(format!("{} · {} 条记录", m.agent.name(), m.entries))
                             .clicked()
                         {
                             pick = Some(m.id.clone());
@@ -1287,7 +1287,7 @@ impl Studio {
                 ui.set_min_width(170.0);
                 if id == PanelId::Agent {
                     // (Which agent: the name in the header.)
-                    if ui.button("New Chat").clicked() {
+                    if ui.button(crate::locale::tr("New Chat").into_owned()).clicked() {
                         self.agent.new_chat();
                         ui.close();
                     }
@@ -1295,7 +1295,7 @@ impl Studio {
                     if self.dock.place_of(key) == Place::Float {
                         if menu_toggle(ui, &mut self.dock.agent_auto_hide, "Auto-Hide")
                             .on_hover_text(
-                                "Put the panel away when you click the canvas or pick another tool. The Agent button brings it back, with a dot when there's a reply.",
+                                crate::locale::tr("Put the panel away when you click the canvas or pick another tool. The Agent button brings it back, with a dot when there's a reply.").into_owned(),
                             )
                             .clicked()
                         {
@@ -1307,7 +1307,7 @@ impl Studio {
                 if id == PanelId::Objects {
                     if menu_toggle(ui, &mut self.dock.layers_sewing_order, "List in Sewing Order")
                         .on_hover_text(
-                            "List the layers as they sew, the first at the top. Off: what's on top is at the top, as in Illustrator.",
+                            crate::locale::tr("List the layers as they sew, the first at the top. Off: what's on top is at the top, as in Illustrator.").into_owned(),
                         )
                         .clicked()
                     {
@@ -1321,9 +1321,9 @@ impl Studio {
                     }
                     let name = self.palettes.name(self.palettes.source);
                     if ui
-                        .button(format!("Match All to {name}"))
+                        .button(format!("全部匹配到 {name}"))
                         .on_hover_text(
-                            "Change every color in the design to the nearest one in this palette",
+                            crate::locale::tr("Change every color in the design to the nearest one in this palette").into_owned(),
                         )
                         .clicked()
                     {
@@ -1334,7 +1334,7 @@ impl Studio {
                 }
                 if !alone {
                     if ui
-                        .button(if collapsed { "Expand" } else { "Collapse" })
+                        .button(crate::locale::tr(if collapsed { "Expand" } else { "Collapse" }).into_owned())
                         .clicked()
                     {
                         self.dock.collapsed[key.index()] = !collapsed;
@@ -1348,7 +1348,7 @@ impl Studio {
                     (Place::Right, "Dock Right"),
                     (Place::Float, "Float"),
                 ] {
-                    if to != here && ui.button(label).clicked() {
+                    if to != here && ui.button(crate::locale::tr(label).into_owned()).clicked() {
                         if to == Place::Float {
                             self.dock.float_at[key.index()] = IN_THE_CORNER;
                         }
@@ -1357,7 +1357,11 @@ impl Studio {
                         ui.close();
                     }
                 }
-                if tabs.is_some() && ui.button(format!("Separate {}", id.title())).clicked() {
+                if tabs.is_some()
+                    && ui
+                        .button(format!("拆分 {}", crate::locale::tr(id.title())))
+                        .clicked()
+                {
                     // Out of the group, just below it.
                     let place = self.dock.place_of(key);
                     let group = self.dock.members(key);
@@ -1375,7 +1379,7 @@ impl Studio {
                     ui.close();
                 }
                 ui.separator();
-                if ui.button("Hide Panel").clicked() {
+                if ui.button(crate::locale::tr("Hide Panel").into_owned()).clicked() {
                     self.dock.toggle(id);
                     self.dock_ui.flyout = None;
                     ui.close();
@@ -1736,7 +1740,7 @@ impl Studio {
         if resp.double_clicked() {
             self.dock.heights[k] = None;
         }
-        resp.on_hover_text("Drag to set this panel's height; double-click to fit what's in it");
+        resp.on_hover_text(crate::locale::tr("Drag to set this panel's height; double-click to fit what's in it").into_owned());
     }
 
     /// A dock: its panels in a column, or (collapsed) a strip of icons.
@@ -1778,7 +1782,7 @@ impl Studio {
                 },
                 if resp.hovered() { p.text } else { p.secondary },
             );
-            if resp.on_hover_text("Expand the panels").clicked() {
+            if resp.on_hover_text(crate::locale::tr("Expand the panels").into_owned()).clicked() {
                 self.dock.iconic[side.side()] = false;
                 self.dock_ui.flyout = None;
             }
@@ -3007,13 +3011,13 @@ impl Studio {
             ui.spacing_mut().item_spacing.x = 2.0;
             let add = icon_button(ui, Icon::Plus, "Add", false, theme::PANEL_ICON);
             egui::Popup::menu(&add).show(|ui| {
-                if ui.button("Add Text…").clicked() {
+                if ui.button(crate::locale::tr("添加文字…").into_owned()).clicked() {
                     self.open_text_window();
                 }
-                if ui.button("Place…").clicked() {
+                if ui.button(crate::locale::tr("导入并放置…").into_owned()).clicked() {
                     self.run_action(crate::commands::Action::Place);
                 }
-                if ui.button("Draw with Pen").clicked() {
+                if ui.button(crate::locale::tr("使用钢笔绘制").into_owned()).clicked() {
                     self.set_tool(Tool::Pen);
                 }
             });
@@ -3171,13 +3175,13 @@ impl Studio {
         use crate::commands::Action as A;
         use crate::flyout::{RowIcon, menu_heading, menu_row, menu_separator};
         let Some(i) = self.sel_index() else {
-            ui.label("Nothing selected");
+            ui.label(crate::locale::tr("尚未选择对象").into_owned());
             return;
         };
         ui.set_min_width(240.0);
         ui.spacing_mut().item_spacing.y = 0.0;
         // Stitch types, each with its icon; a square beside the current one.
-        menu_heading(ui, "Stitch Type");
+        menu_heading(ui, "针法");
         let current = self.doc.shapes[i].params.kind.unwrap_or(Kind::Fill);
         for k in allowed_kinds(&self.doc.shapes[i]) {
             if menu_row(ui, RowIcon::Kind(k), kind_name(k), "", current == k, true).clicked() {
@@ -3354,8 +3358,8 @@ impl Studio {
                 // (The group, or the run of it that Layers lists as one.)
                 .find(|g| self.group_members(g) == sel || self.group_run(g, i) == sel)
             {
-                Some(g) => format!("{} · {count} objects", self.group_label(g)),
-                None => format!("{count} objects"),
+                Some(g) => format!("{} · {count} 个对象", self.group_label(g)),
+                None => format!("{count} 个对象"),
             }
         } else {
             self.names.get(i).cloned().unwrap_or_default()
@@ -3467,8 +3471,8 @@ impl Studio {
                         pr.angle = Some(v);
                     }
                     if ui
-                        .add(egui::Button::new("Draw").small())
-                        .on_hover_text("Drag across the shape to set the angle (G)")
+                        .add(egui::Button::new(crate::locale::tr("Draw").into_owned()).small())
+                        .on_hover_text(crate::locale::tr("在图形上拖动以设置针迹角度（G）").into_owned())
                         .clicked()
                     {
                         to_angle_tool = true;
@@ -3566,7 +3570,7 @@ impl Studio {
                                 &[(false, "Strokes"), (true, "Overlapping")],
                             )
                         });
-                        r.response.on_hover_text("This text is set to overlapping strokes, which are no longer offered: they leave more seams and piled satin than columns. Strokes puts it back.");
+                        r.response.on_hover_text(crate::locale::tr("此文字使用了旧版“重叠描边”针法。它容易产生更多接缝和缎面堆叠，现已改用针柱。选择“描边”可恢复原设置。").into_owned() );
                         if r.inner {
                             pr.overlap = overlap.then_some(true);
                         }
@@ -3598,7 +3602,7 @@ impl Studio {
                                 &[(0, "Auto"), (1, "Mitred"), (2, "Cut")],
                             )
                         });
-                        r.response.on_hover_text("Mitred: each stroke of a letter is its own column, and where two meet at a corner both end on the line between them. Cut: the shape is cut into columns where its strokes part, corners squared, one stroke running on and the other ending against it. Auto: mitred, unless a corner is too sharp for a mitre to sew cleanly (the point of a V) or a join can't be read clearly, when it's cut. Cut is the default.");
+                        r.response.on_hover_text(crate::locale::tr("Mitred: each stroke of a letter is its own column, and where two meet at a corner both end on the line between them. Cut: the shape is cut into columns where its strokes part, corners squared, one stroke running on and the other ending against it. Auto: mitred, unless a corner is too sharp for a mitre to sew cleanly (the point of a V) or a join can't be read clearly, when it's cut. Cut is the default.").into_owned());
                         if r.inner {
                             // (Cut, the default, is nothing set.)
                             pr.cut = (how != 2).then_some(false);
@@ -3632,8 +3636,8 @@ impl Studio {
                     }
                     if colors.len() < 4
                         && ui
-                            .add(egui::Button::new("+").small())
-                            .on_hover_text("Add a thread: the column is split across its width, one strip per thread")
+                            .add(egui::Button::new(crate::locale::tr("+").into_owned()).small())
+                            .on_hover_text(crate::locale::tr("添加一种绣线：针柱会沿宽度拆分，每种绣线负责一条带状区域").into_owned())
                             .clicked()
                     {
                         let last = colors.last().copied().unwrap_or(color_now);
@@ -3645,8 +3649,8 @@ impl Studio {
                     }
                     if !colors.is_empty()
                         && ui
-                            .add(egui::Button::new("−").small())
-                            .on_hover_text("Remove the last thread")
+                            .add(egui::Button::new(crate::locale::tr("−").into_owned()).small())
+                            .on_hover_text(crate::locale::tr("移除最后一种绣线").into_owned())
                             .clicked()
                     {
                         colors.pop();
@@ -3754,7 +3758,7 @@ impl Studio {
                         if ui
                             .checkbox(&mut short, "Short stitches")
                             .on_hover_text(
-                                "Shortens every other stitch on the inside of tight curves",
+                                crate::locale::tr("Shortens every other stitch on the inside of tight curves").into_owned(),
                             )
                             .changed()
                         {
@@ -3768,7 +3772,7 @@ impl Studio {
                     let mut even = pr.satin_even();
                     if ui
                         .checkbox(&mut even, "Even")
-                        .on_hover_text("Each step along the column is shared between the stitch over and the stitch back, so both slant the same. Off: one stitch goes straight across and the next takes the whole step.")
+                        .on_hover_text(crate::locale::tr("开启后，往返针迹会分摊每一步的位移，因此倾斜方向一致。关闭后，一针横跨针柱，下一针再走完整步距。").into_owned())
                         .changed()
                     {
                         pr.even = (even != defaults::SATIN_EVEN).then_some(even);
@@ -3788,7 +3792,7 @@ impl Studio {
                                 .suffix("°"),
                         )
                         .labelled_by(lid)
-                        .on_hover_text("How far the stitches lean from square across the column. A few degrees stops them sinking between a knit's rows; more shows a slant, like a leaf's veins.");
+                        .on_hover_text(crate::locale::tr("设置针迹相对针柱垂直方向的倾斜角度。轻微倾斜可避免针迹陷入针织布纹路；更大的角度会呈现类似叶脉的斜向效果。").into_owned() );
                     if r.changed() {
                         pr.lean = (v != 0.0).then_some(v);
                     }
@@ -3802,7 +3806,7 @@ impl Studio {
                             .checkbox(&mut on, "")
                             .labelled_by(lid)
                             .on_hover_text(
-                                "Split stitches longer than this so wide columns don't snag",
+                                crate::locale::tr("Split stitches longer than this so wide columns don't snag").into_owned(),
                             )
                             .changed()
                         {
@@ -3995,8 +3999,8 @@ impl Studio {
                         changed |= ui.add(crate::units::drag_mm(w, 0.5..=30.0, 0.1)).changed();
                         if n > 1
                             && ui
-                                .add(egui::Button::new("−").small())
-                                .on_hover_text("Remove this stripe")
+                                .add(egui::Button::new(crate::locale::tr("−").into_owned()).small())
+                                .on_hover_text(crate::locale::tr("移除此条纹").into_owned())
                                 .clicked()
                         {
                             remove = Some(k);
@@ -4006,8 +4010,8 @@ impl Studio {
                 fm.row("", |ui, _| {
                     if sett.len() < 8
                         && ui
-                            .add(egui::Button::new("+ Stripe").small())
-                            .on_hover_text("The stripes repeat mirrored: a b c b a b c…")
+                            .add(egui::Button::new(crate::locale::tr("+ Stripe").into_owned()).small())
+                            .on_hover_text(crate::locale::tr("条纹会镜像重复：a b c b a b c…").into_owned())
                             .clicked()
                     {
                         let last = sett.last().map(|s| s.0).unwrap_or(color_now);
@@ -4088,8 +4092,8 @@ impl Studio {
         let reset = ui
             .horizontal(|ui| {
                 ui.add_space(theme::LABEL_W + theme::space::S);
-                ui.add(egui::Button::new("Reset to Defaults").small())
-                    .on_hover_text("Back to the fabric's defaults for this stitch type")
+                ui.add(egui::Button::new(crate::locale::tr("Reset to Defaults").into_owned()).small())
+                        .on_hover_text(crate::locale::tr("恢复此针法的布料默认设置").into_owned())
                     .clicked()
             })
             .inner;
@@ -4156,8 +4160,8 @@ impl Studio {
                 }
                 if (pr.start.is_some() || pr.end.is_some())
                     && ui
-                        .add(egui::Button::new("Clear").small())
-                        .on_hover_text("Let the planner choose where to start and end")
+                        .add(egui::Button::new(crate::locale::tr("Clear").into_owned()).small())
+                        .on_hover_text(crate::locale::tr("由规划器自动选择起点和终点").into_owned())
                         .clicked()
                 {
                     pr.start = None;
@@ -4166,24 +4170,24 @@ impl Studio {
                 }
                 ui.add_space(theme::space::S);
                 let mut before = pr.trim_before == Some(true);
-                if ui.checkbox(&mut before, "Trim Before")
-                    .on_hover_text("Cut before this object if a thread is running; turn off to let the planner decide")
+                if ui.checkbox(&mut before, crate::locale::tr("对象前剪线").into_owned())
+                    .on_hover_text(crate::locale::tr("如果绣线仍在连续绣制，则在此对象前剪线；关闭后由规划器决定").into_owned())
                     .changed()
                 {
                     trim_before = Some(before);
                 }
                 let mut trim = pr.trim == Some(true);
                 if ui
-                    .checkbox(&mut trim, "Trim After")
-                    .on_hover_text("Cut the thread after this object, even if the next one is close")
+                    .checkbox(&mut trim, "对象后剪线")
+                    .on_hover_text(crate::locale::tr("即使下一个对象很近，也在此对象后剪线").into_owned())
                     .changed()
                 {
                     pr.trim = trim.then_some(true);
                 }
                 let mut stop = pr.stop == Some(true);
                 if ui
-                    .checkbox(&mut stop, "Stop")
-                    .on_hover_text("Pause the machine after this object (to lay foam, or trim appliqué fabric)")
+                    .checkbox(&mut stop, "绣完后暂停")
+                    .on_hover_text(crate::locale::tr("此对象绣完后暂停绣花机（例如铺设泡棉或修剪贴布）").into_owned())
                     .changed()
                 {
                     pr.stop = stop.then_some(true);
@@ -4307,7 +4311,7 @@ impl Studio {
                 .iter()
                 .filter_map(|&i| self.names.get(i).cloned())
                 .collect();
-            if swr.on_hover_text("Change this block's thread").clicked() {
+            if swr.on_hover_text(crate::locale::tr("更改此色块的绣线颜色").into_owned()).clicked() {
                 pick = Some(objects.clone());
                 let w = crate::threads::PICKER_W + 2.0 * theme::space::M;
                 picker = Some(Pos2::new(
@@ -4315,7 +4319,7 @@ impl Studio {
                     rect.top() - theme::space::M,
                 ));
             } else if resp
-                .on_hover_text(format!("Sews: {}", names.join(", ")))
+                .on_hover_text(format!("绣制对象：{}", names.join("、")))
                 .clicked()
             {
                 pick = Some(objects);
@@ -4385,9 +4389,9 @@ impl Studio {
                         }
                         ui.separator();
                         if ui
-                            .selectable_label(custom, "Custom")
+                            .selectable_label(custom, crate::locale::tr("Custom").into_owned())
                             .on_hover_text(
-                                "Any other frame: type its sewing field's width and height",
+                                crate::locale::tr("Any other frame: type its sewing field's width and height").into_owned(),
                             )
                             .clicked()
                         {
@@ -4404,10 +4408,10 @@ impl Studio {
                     let side = zigzag::document::HOOP_SIDE_MM;
                     ui.add(crate::units::drag_mm(w, side.clone(), 1.0))
                         .labelled_by(lid)
-                        .on_hover_text("Width of the hoop's sewing field");
-                    ui.label("×");
+                        .on_hover_text(crate::locale::tr("绣框刺绣区域的宽度").into_owned());
+                    ui.label(crate::locale::tr("×").into_owned());
                     ui.add(crate::units::drag_mm(h, side, 1.0))
-                        .on_hover_text("Height of the hoop's sewing field")
+                        .on_hover_text(crate::locale::tr("绣框刺绣区域的高度").into_owned())
                         .widget_info(|| {
                             egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "Hoop height")
                         });
@@ -4415,21 +4419,21 @@ impl Studio {
             }
             if fm.advanced(self.doc.settings.remove_overlaps != usual.remove_overlaps) {
                 fm.row("Layers", |ui, _| {
-                    ui.checkbox(&mut self.doc.settings.remove_overlaps, "Remove overlaps")
+                    ui.checkbox(&mut self.doc.settings.remove_overlaps, crate::locale::tr("移除重叠部分").into_owned())
                         .on_hover_text(
-                            "Don't fill areas that objects on top will cover (keeps 0.5 mm of overlap)",
+                            crate::locale::tr("Don't fill areas that objects on top will cover (keeps 0.5 mm of overlap)").into_owned(),
                         );
                 });
             }
             fm.row("Order", |ui, _| {
-                ui.checkbox(&mut self.doc.settings.hat_order, "Cap order")
-                    .on_hover_text("Sew from the center out and the bottom up, grouping colors, so puckering is pushed away");
+                ui.checkbox(&mut self.doc.settings.hat_order, crate::locale::tr("帽子刺绣顺序").into_owned())
+                    .on_hover_text(crate::locale::tr("从中心向外、由下向上刺绣并按颜色分组，以减少布料起皱").into_owned());
             });
             if fm.advanced(self.doc.settings.over_sewn != usual.over_sewn) {
                 fm.row("Travel", |ui, _| {
-                    ui.checkbox(&mut self.doc.settings.over_sewn, "Sew over fill")
+                    ui.checkbox(&mut self.doc.settings.over_sewn, crate::locale::tr("在线迹下方过渡").into_owned())
                         .on_hover_text(
-                            "Where the thread can't get from one part of an object to the next out of sight (under stitches still to come, or under what's sewn on top): off, it's cut; on, it's sewn over the fill already there. On saves cuts, and the running stitch shows on top of the fill.",
+                            crate::locale::tr("Where the thread can't get from one part of an object to the next out of sight (under stitches still to come, or under what's sewn on top): off, it's cut; on, it's sewn over the fill already there. On saves cuts, and the running stitch shows on top of the fill.").into_owned(),
                         );
                 });
             }
@@ -4453,7 +4457,7 @@ impl Studio {
                         )
                         .labelled_by(lid)
                         .on_hover_text(
-                            "Sew across gaps up to this long with running stitches instead of cutting the thread, between objects or the parts of one. These stitches show: they light up on the canvas as you drag. (Travel that's out of sight, under a fill or what's sewn on top, is made anyway.)",
+                            crate::locale::tr("Sew across gaps up to this long with running stitches instead of cutting the thread, between objects or the parts of one. These stitches show: they light up on the canvas as you drag. (Travel that's out of sight, under a fill or what's sewn on top, is made anyway.)").into_owned(),
                         );
                     bar.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::Role::Slider, true, "Connect gaps")
@@ -4483,7 +4487,7 @@ impl Studio {
                         )
                         .labelled_by(lid)
                         .on_hover_text(
-                            "Sew across gaps up to this long where the thread is close in color to what it crosses: the same thread, a lighter or darker one, or cloth of its own color. The plainer it would show, the less far it goes (light red on red a bit over half this; white on black not at all). Judged against Preview on for bare cloth, so set that to the cloth's color.",
+                            crate::locale::tr("Sew across gaps up to this long where the thread is close in color to what it crosses: the same thread, a lighter or darker one, or cloth of its own color. The plainer it would show, the less far it goes (light red on red a bit over half this; white on black not at all). Judged against Preview on for bare cloth, so set that to the cloth's color.").into_owned(),
                         );
                     bar.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::Role::Slider, true, "Blend gaps")
@@ -4519,7 +4523,7 @@ impl Studio {
             fm.row("Preview on", |ui, lid| {
                 ui.color_edit_button_srgb(&mut self.doc.settings.cloth)
                     .labelled_by(lid)
-                    .on_hover_text("Your hat's color, for the preview (saved with the design; doesn't change the stitches)");
+                    .on_hover_text(crate::locale::tr("设置预览中的布料颜色（随图案保存，不会改变针迹）").into_owned());
             });
             if fm.advanced(self.doc.settings.narrow_satin_mm != usual.narrow_satin_mm) {
                 self.narrow_satin_row(fm);
@@ -4760,15 +4764,15 @@ mod tests {
             h
         };
         let h = open("H_satin");
-        assert!(h.query_by_label("Overlapping").is_none(), "not offered");
+        assert!(h.query_by_label(crate::locale::tr("Overlapping").as_ref()).is_none(), "not offered");
         // A file's text that has them: Strokes puts it back, and the row
         // goes.
         let mut h = open("H_satin_overlap");
         assert_eq!(h.state().doc.shapes[0].params.overlap, Some(true));
-        h.get_by_label("Strokes").click();
+        h.get_by_label(crate::locale::tr("Strokes").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().doc.shapes[0].params.overlap, None);
-        assert!(h.query_by_label("Overlapping").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Overlapping").as_ref()).is_none());
     }
 
     #[test]
@@ -4790,10 +4794,10 @@ mod tests {
         for row in ["Pattern", "Tile", "Layout"] {
             assert!(h.query_by_label(row).is_some(), "{row}");
         }
-        h.get_by_label("Remove").click();
+        h.get_by_label(crate::locale::tr("Remove").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().doc.shapes[0].params.motif.is_none());
-        assert!(h.query_by_label("Layout").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Layout").as_ref()).is_none());
     }
 
     #[test]
@@ -4820,13 +4824,13 @@ mod tests {
             (p.cut, p.mitred)
         };
         assert_eq!(p(&h), (None, None));
-        h.get_by_label("Auto").click();
+        h.get_by_label(crate::locale::tr("Auto").as_ref()).click();
         h.run_steps(3);
         assert_eq!(p(&h), (Some(false), None));
-        h.get_by_label("Mitred").click();
+        h.get_by_label(crate::locale::tr("Mitred").as_ref()).click();
         h.run_steps(3);
         assert_eq!(p(&h), (Some(false), Some(true)));
-        h.get_by_label("Cut").click();
+        h.get_by_label(crate::locale::tr("Cut").as_ref()).click();
         h.run_steps(3);
         assert_eq!(p(&h), (None, None));
     }
@@ -4915,7 +4919,7 @@ mod tests {
         drag(&mut h, at.center(), at.center() - Vec2::new(400.0, 0.0));
         assert_eq!(order(&h), ["four", "one", "three", "two"]);
         assert_eq!(h.state().undo.len(), 3);
-        h.get_by_label("three").click();
+        h.get_by_label(crate::locale::tr("three").as_ref()).click();
         h.run_steps(2);
         assert_eq!(h.state().sel_index(), Some(2));
 
@@ -5051,9 +5055,9 @@ mod tests {
         // otherwise: then what's sewn first is.
         assert!(row(&h, "other").top() < row(&h, "solo").top());
         assert!(row(&h, "solo").top() < row(&h, "pair").top());
-        h.get_by_label("Layers menu").click();
+        h.get_by_label(crate::locale::tr("Layers menu").as_ref()).click();
         h.run_steps(2);
-        h.get_by_label("List in Sewing Order").click();
+        h.get_by_label(crate::locale::tr("List in Sewing Order").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().dock.layers_sewing_order);
         assert!(row(&h, "pair").top() < row(&h, "left").top());
@@ -5087,22 +5091,22 @@ mod tests {
         // The arrows under the list move the row the way they point.
         h.state_mut().set_selection(&[2]);
         h.run_steps(2);
-        h.get_by_label("Sew earlier").click();
+        h.get_by_label(crate::locale::tr("Sew earlier").as_ref()).click();
         h.run_steps(3);
         assert_eq!(order(&h), ["left", "solo", "right", "other"]);
         let (up, down) = (
-            h.get_by_label("Sew earlier").rect(),
-            h.get_by_label("Sew later").rect(),
+            h.get_by_label(crate::locale::tr("Sew earlier").as_ref()).rect(),
+            h.get_by_label(crate::locale::tr("Sew later").as_ref()).rect(),
         );
         assert!(up.left() < down.left(), "up arrow first: earlier");
         h.state_mut().dock.layers_sewing_order = false;
         h.run_steps(2);
         let (up, down) = (
-            h.get_by_label("Sew later").rect(),
-            h.get_by_label("Sew earlier").rect(),
+            h.get_by_label(crate::locale::tr("Sew later").as_ref()).rect(),
+            h.get_by_label(crate::locale::tr("Sew earlier").as_ref()).rect(),
         );
         assert!(up.left() < down.left(), "up arrow first: later");
-        h.get_by_label("Sew later").click();
+        h.get_by_label(crate::locale::tr("Sew later").as_ref()).click();
         h.run_steps(3);
         assert_eq!(order(&h), ["left", "right", "solo", "other"]);
     }
@@ -5168,7 +5172,7 @@ mod tests {
         assert_eq!(h.state().dock_ui.thumbs.len(), 3, "a picture for each row");
         // A click on a run's row selects that run, not the rest of the
         // group listed elsewhere.
-        h.query_all_by_label("set").next().unwrap().click();
+        h.query_all_by_label(crate::locale::tr("set").as_ref()).next().unwrap().click();
         h.run_steps(3);
         let mut picked = h.state().sel_indices();
         picked.sort();
@@ -5316,16 +5320,16 @@ mod tests {
                 .unwrap()
         };
         // Onto the middle of the shut group's row: into it.
-        let (from, onto) = (h.get_by_label("e").rect(), h.get_by_label("set").rect());
+        let (from, onto) = (h.get_by_label(crate::locale::tr("e").as_ref()).rect(), h.get_by_label(crate::locale::tr("set").as_ref()).rect());
         drag(&mut h, from.center(), onto.center());
         assert_eq!(h.state().shown_group(at(&h, "e")).as_deref(), Some("set"));
         assert_eq!(h.state().group_members("set").len(), 3);
-        assert!(h.query_by_label("e").is_none(), "in the group, which is shut");
+        assert!(h.query_by_label(crate::locale::tr("e").as_ref()).is_none(), "in the group, which is shut");
         // Open, and one of its layers dragged up beside the layer above
         // it, which is in no group: out of it.
         h.state_mut().toggle_run("set", 0);
         h.run_steps(3);
-        let (from, beside) = (h.get_by_label("b").rect(), h.get_by_label("f").rect());
+        let (from, beside) = (h.get_by_label(crate::locale::tr("b").as_ref()).rect(), h.get_by_label(crate::locale::tr("f").as_ref()).rect());
         drag(&mut h, from.center(), beside.center() - Vec2::new(0.0, 8.0));
         assert_eq!(h.state().shown_group(at(&h, "b")), None);
         assert_eq!(h.state().group_members("set").len(), 2);
@@ -5450,7 +5454,7 @@ mod tests {
         }
         let was = h.state().doc.shapes[line].params.kind;
         let fill = h
-            .query_all_by_label("Fill")
+            .query_all_by_label(crate::locale::tr("Fill").as_ref())
             .find(|n| n.accesskit_node().is_disabled())
             .unwrap()
             .rect()
@@ -5519,23 +5523,23 @@ mod tests {
         click(&mut h, dot, 2);
         assert!(h.state().renaming.is_none(), "a double-click on the dot");
         h.run_steps(A_WHILE);
-        assert!(h.query_by_label("Layer name").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Layer name").as_ref()).is_none());
         // A double-click on the name: a field, with the name in it.
         click(&mut h, patch, 2);
         assert_eq!(
             h.state().renaming.as_ref().map(|r| (r.0, r.1.as_str())),
             Some((h.state().doc.shapes[0].uid, "patch"))
         );
-        assert!(h.query_by_label("Layer name").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Layer name").as_ref()).is_some());
         // Typing replaces it (it was selected); Enter keeps the new name.
-        h.get_by_label("Layer name").type_text("Front Patch");
+        h.get_by_label(crate::locale::tr("Layer name").as_ref()).type_text("Front Patch");
         h.run_steps(2);
         h.key_press(egui::Key::Enter);
         h.run_steps(4);
         assert!(h.state().renaming.is_none());
         assert_eq!(h.state().names[0], "Front Patch");
         assert!(h.state().modified);
-        assert!(h.query_by_label("Front Patch").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Front Patch").as_ref()).is_some());
         assert!(h.state().doc.to_svg().unwrap().contains("id=\"Front_Patch"));
         // One undo step.
         assert!(h.state_mut().apply_history(crate::app::History::Undo));
@@ -5548,7 +5552,7 @@ mod tests {
         let stripe = on_name(row(&h, "stripe"));
         click(&mut h, stripe, 2);
         assert!(h.state().renaming.is_some());
-        h.get_by_label("Layer name").type_text("Never Mind");
+        h.get_by_label(crate::locale::tr("Layer name").as_ref()).type_text("Never Mind");
         h.run_steps(2);
         h.key_press(egui::Key::Escape);
         h.run_steps(4);
@@ -5556,7 +5560,7 @@ mod tests {
         assert_eq!(h.state().names[1], "stripe");
         h.run_steps(A_WHILE);
         click(&mut h, stripe, 2);
-        h.get_by_label("Layer name").type_text("fill");
+        h.get_by_label(crate::locale::tr("Layer name").as_ref()).type_text("fill");
         h.run_steps(2);
         h.key_press(egui::Key::Enter);
         h.run_steps(4);
@@ -5589,7 +5593,7 @@ mod tests {
                 4.0,
             );
         h.run_steps(2);
-        assert!(h.query_by_label("Lean").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Lean").as_ref()).is_some());
         let at = h
             .query_all_by_role(egui::accesskit::Role::SpinButton)
             .next()
@@ -5602,10 +5606,10 @@ mod tests {
         h.run_steps(2);
         *h.state_mut() = 0.0;
         h.run_steps(3);
-        assert!(h.query_by_label("Lean").is_some(), "still in hand");
+        assert!(h.query_by_label(crate::locale::tr("Lean").as_ref()).is_some(), "still in hand");
         h.drop_at(at);
         h.run_steps(3);
-        assert!(h.query_by_label("Lean").is_none(), "let go: back to Basic");
+        assert!(h.query_by_label(crate::locale::tr("Lean").as_ref()).is_none(), "let go: back to Basic");
     }
 
     #[test]
@@ -5637,7 +5641,7 @@ mod tests {
             "Remove overlaps",
             "Connect gaps",
         ];
-        assert!(h.query_by_label("Density").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Density").as_ref()).is_some());
         for name in advanced {
             assert!(h.query_by_label(name).is_none(), "{name} is advanced");
         }
@@ -5645,9 +5649,9 @@ mod tests {
         h.state_mut().doc.shapes[0].params.lean = Some(4.0);
         h.state_mut().doc.settings.connect_mm = 3.0;
         h.run_steps(3);
-        assert!(h.query_by_label("Lean").is_some());
-        assert!(h.query_by_label("Connect gaps").is_some());
-        assert!(h.query_by_label("Pull comp.").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Lean").as_ref()).is_some());
+        assert!(h.query_by_label(crate::locale::tr("Connect gaps").as_ref()).is_some());
+        assert!(h.query_by_label(crate::locale::tr("Pull comp.").as_ref()).is_none());
         // Advanced: everything.
         // (Each panel says how many more it has, and where they're
         // turned on: Settings › General.)
@@ -5695,19 +5699,19 @@ mod tests {
         h.run_steps(2);
         let blurb = kind_blurb(Kind::Satin);
         assert!(h.query_by_label(blurb).is_none(), "icons only");
-        h.get_by_label("Satin"); // the icon, named for screen readers
+        h.get_by_label(crate::locale::tr("Satin").as_ref()); // the icon, named for screen readers
         assert!(h.query_by_label_contains("Tip: name layers").is_none());
         assert!(h.query_by_label_contains("Select an object").is_none());
         // Panel menus no longer offer descriptions.
-        h.get_by_label("Transform menu").click();
+        h.get_by_label(crate::locale::tr("Transform menu").as_ref()).click();
         h.run_steps(2);
-        assert!(h.query_by_label("Show Descriptions").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Show Descriptions").as_ref()).is_none());
         h.key_press(egui::Key::Escape);
         h.run_steps(2);
         // The menu also hides the panel.
-        h.get_by_label("Threads menu").click();
+        h.get_by_label(crate::locale::tr("Threads menu").as_ref()).click();
         h.run_steps(2);
-        h.get_by_label("Hide Panel").click();
+        h.get_by_label(crate::locale::tr("Hide Panel").as_ref()).click();
         h.run_steps(2);
         assert!(!h.state().dock.visible(PanelId::Threads));
     }
@@ -5744,21 +5748,21 @@ mod tests {
     fn docks_collapse_to_icons_with_flyouts() {
         let mut h = harness();
         // Right dock's » collapses it; there are two (one per dock).
-        let n = h.query_all_by_label("Collapse to Icons").count();
+        let n = h.query_all_by_label(crate::locale::tr("Collapse to Icons").as_ref()).count();
         assert_eq!(n, 2);
         h.state_mut()
             .run_action(crate::commands::Action::IconicPanels);
         h.run_steps(2);
         assert!(h.state().dock.iconic[1]);
-        assert!(h.query_by_label("Stitch panel").is_none(), "only icons now");
-        h.get_by_label("Stitch").click();
+        assert!(h.query_by_label(crate::locale::tr("Stitch panel").as_ref()).is_none(), "only icons now");
+        h.get_by_label(crate::locale::tr("Stitch").as_ref()).click();
         h.run_steps(2);
         assert_eq!(h.state().dock_ui.flyout, Some(PanelId::Stitch));
-        h.get_by_label("Stitch panel"); // flown out beside the strip
+        h.get_by_label(crate::locale::tr("Stitch panel").as_ref()); // flown out beside the strip
         h.key_press(egui::Key::Escape);
         h.run_steps(2);
         assert_eq!(h.state().dock_ui.flyout, None);
-        h.get_by_label("Expand Panels").click();
+        h.get_by_label(crate::locale::tr("Expand Panels").as_ref()).click();
         h.run_steps(2);
         assert!(!h.state().dock.iconic[1]);
     }
@@ -5767,7 +5771,7 @@ mod tests {
     fn panels_drag_between_docks_and_out_to_float() {
         let mut h = harness();
         // Threads, dragged by its header onto the canvas, floats.
-        let header = h.get_by_label("Threads panel").rect();
+        let header = h.get_by_label(crate::locale::tr("Threads panel").as_ref()).rect();
         let canvas = h.state().canvas_rect.center();
         drag(&mut h, header.center(), canvas);
         assert_eq!(
@@ -5775,12 +5779,12 @@ mod tests {
             Place::Float,
             "floated"
         );
-        h.get_by_label("Threads panel");
+        h.get_by_label(crate::locale::tr("Threads panel").as_ref());
         // Document, dragged into the left dock above the Agent.
         h.state_mut().dock.reveal(PanelId::Agent);
         h.run_steps(3);
-        let header = h.get_by_label("Document panel").rect();
-        let agent = h.get_by_label("Agent panel").rect();
+        let header = h.get_by_label(crate::locale::tr("Document panel").as_ref()).rect();
+        let agent = h.get_by_label(crate::locale::tr("Agent panel").as_ref()).rect();
         // (Its top edge: on the header itself it would join the Agent as a tab.)
         drag(
             &mut h,
@@ -5794,13 +5798,13 @@ mod tests {
         assert!(d < i, "{left:?}");
         // The Agent stays at the bottom, the Document above it.
         h.run_steps(30);
-        let doc = h.get_by_label("Document panel").rect();
-        let agent = h.get_by_label("Agent panel").rect();
+        let doc = h.get_by_label(crate::locale::tr("Document panel").as_ref()).rect();
+        let agent = h.get_by_label(crate::locale::tr("Agent panel").as_ref()).rect();
         assert!(doc.top() < agent.top(), "{doc:?} {agent:?}");
         // The floating one docks again from its menu.
-        h.get_by_label("Threads menu").click();
+        h.get_by_label(crate::locale::tr("Threads menu").as_ref()).click();
         h.run_steps(2);
-        h.get_by_label("Dock Right").click();
+        h.get_by_label(crate::locale::tr("Dock Right").as_ref()).click();
         h.run_steps(2);
         assert_eq!(h.state().dock.place_of(PanelId::Threads), Place::Right);
         // Reset puts everything back.
@@ -5832,7 +5836,7 @@ mod tests {
         assert!((panel.left() - (canvas.left() + gap)).abs() < 4.0, "{panel:?} {canvas:?}");
         assert!((panel.bottom() - (canvas.bottom() - gap)).abs() < 4.0, "{panel:?} {canvas:?}");
         // Moved, it stays where it was put.
-        let from = h.get_by_label("Agent panel").rect().left_top() + Vec2::new(120.0, 12.0);
+        let from = h.get_by_label(crate::locale::tr("Agent panel").as_ref()).rect().left_top() + Vec2::new(120.0, 12.0);
         drag(&mut h, from, from + Vec2::new(200.0, -100.0));
         assert!(h.state().dock.float_at[PanelId::Agent.index()].is_finite());
         assert_eq!(h.state().dock.place_of(PanelId::Agent), Place::Float);
@@ -5856,7 +5860,7 @@ mod tests {
         assert_eq!(h.state().dock.place_of(PanelId::Agent), Place::Float, "not moved");
         // Dragged down low and expanded: it stops at the canvas's bottom,
         // not over the bar under it.
-        let from = h.get_by_label("Agent panel").rect().left_top() + Vec2::new(120.0, 12.0);
+        let from = h.get_by_label(crate::locale::tr("Agent panel").as_ref()).rect().left_top() + Vec2::new(120.0, 12.0);
         drag(&mut h, from, from + Vec2::new(0.0, 600.0));
         h.state_mut().dock.collapsed[PanelId::Agent.index()] = false;
         h.run_steps(3);
@@ -5869,24 +5873,24 @@ mod tests {
         let mut h = harness();
         h.state_mut().dock.hidden[PanelId::Agent.index()] = false;
         h.run_steps(2);
-        assert!(h.query_by_label("Show or Hide Layers").is_some(), "the Agent's docked");
+        assert!(h.query_by_label(crate::locale::tr("Show or Hide Layers").as_ref()).is_some(), "the Agent's docked");
         h.state_mut().dock.move_panel(PanelId::Agent, Place::Float, None);
         h.run_steps(2);
-        assert!(h.query_by_label("Show or Hide Layers").is_none(), "floating: nothing to show");
+        assert!(h.query_by_label(crate::locale::tr("Show or Hide Layers").as_ref()).is_none(), "floating: nothing to show");
     }
 
     #[test]
     fn an_empty_dock_opens_only_at_the_windows_edge() {
         let mut h = harness();
         // The Agent, alone in the left dock, floated: that dock is empty.
-        let header = h.get_by_label("Agent panel").rect().left_top() + Vec2::new(120.0, 12.0);
+        let header = h.get_by_label(crate::locale::tr("Agent panel").as_ref()).rect().left_top() + Vec2::new(120.0, 12.0);
         let canvas = h.state().canvas_rect.center();
         drag(&mut h, header, canvas);
         assert_eq!(h.state().dock.place_of(PanelId::Agent), Place::Float);
         assert!(h.state().panels_in(Place::Left).is_empty());
         // Over where the dock was: it stays floating.
         let grab = |h: &Harness<'_, Studio>| {
-            h.get_by_label("Agent panel").rect().left_top() + Vec2::new(120.0, 12.0)
+            h.get_by_label(crate::locale::tr("Agent panel").as_ref()).rect().left_top() + Vec2::new(120.0, 12.0)
         };
         let from = grab(&h);
         let near = Pos2::new(crate::chrome::TOOLS_W + 150.0, from.y);
@@ -5896,10 +5900,10 @@ mod tests {
         // Over the right dock, which has panels: still floating.
         // Over the right dock, its right edge just inside the window.
         let from = grab(&h);
-        let w = h.get_by_label("Agent panel").rect().width();
+        let w = h.get_by_label(crate::locale::tr("Agent panel").as_ref()).rect().width();
         let window = h.ctx.content_rect().right();
         // (Low down, in a panel's body: on a header it would join as a tab.)
-        let header = h.get_by_label("Document panel").rect();
+        let header = h.get_by_label(crate::locale::tr("Document panel").as_ref()).rect();
         let to = Pos2::new(window - 10.0 - w + 120.0, header.bottom() + 120.0);
         drag(&mut h, from, to);
         assert_eq!(h.state().dock.place_of(PanelId::Agent), Place::Float, "not docked right");
@@ -5924,8 +5928,8 @@ mod tests {
     fn panels_combine_into_tabs_and_come_apart() {
         let mut h = harness();
         // Threads dropped on the Stitch panel's header joins it as a tab.
-        let threads = h.get_by_label("Threads panel").rect();
-        let stitch = h.get_by_label("Stitch panel").rect();
+        let threads = h.get_by_label(crate::locale::tr("Threads panel").as_ref()).rect();
+        let stitch = h.get_by_label(crate::locale::tr("Stitch panel").as_ref()).rect();
         drag(
             &mut h,
             threads.center(),
@@ -5942,16 +5946,16 @@ mod tests {
                 .contains(&PanelId::Threads)
         );
         // Two tabs, Threads in front; click Stitch's tab to switch.
-        assert!(h.query_by_label("Threads tab").is_some());
-        h.get_by_label("Stitch tab").click();
+        assert!(h.query_by_label(crate::locale::tr("Threads tab").as_ref()).is_some());
+        h.get_by_label(crate::locale::tr("Stitch tab").as_ref()).click();
         h.run_steps(2);
         assert_eq!(
             h.state().dock.active[PanelId::Stitch.index()],
             Some(PanelId::Stitch)
         );
         // Dragging the group's header moves both; to the left dock.
-        let header = h.get_by_label("Stitch panel").rect();
-        let agent = h.get_by_label("Agent panel").rect();
+        let header = h.get_by_label(crate::locale::tr("Stitch panel").as_ref()).rect();
+        let agent = h.get_by_label(crate::locale::tr("Agent panel").as_ref()).rect();
         drag(
             &mut h,
             header.right_center() - Vec2::new(60.0, 0.0),
@@ -5960,14 +5964,14 @@ mod tests {
         assert_eq!(h.state().dock.place_of(PanelId::Stitch), Place::Left);
         assert_eq!(h.state().dock.place_of(PanelId::Threads), Place::Left);
         // Dragging a tab out takes just that panel, here onto the canvas.
-        let tab = h.get_by_label("Threads tab").rect();
+        let tab = h.get_by_label(crate::locale::tr("Threads tab").as_ref()).rect();
         let canvas = h.state().canvas_rect.center();
         drag(&mut h, tab.center(), canvas);
         assert_eq!(h.state().dock.lead_of(PanelId::Threads), PanelId::Threads);
         assert_eq!(h.state().dock.place_of(PanelId::Threads), Place::Float);
         assert_eq!(h.state().dock.place_of(PanelId::Stitch), Place::Left);
         assert!(
-            h.query_by_label("Stitch tab").is_none(),
+            h.query_by_label(crate::locale::tr("Stitch tab").as_ref()).is_none(),
             "a group of one is a plain panel"
         );
     }
@@ -5977,10 +5981,10 @@ mod tests {
         let mut h = harness();
         let id = egui::Id::unique("issues-popover");
         assert!(!egui::Popup::is_id_open(&h.ctx, id));
-        h.get_by_label("Issues").click();
+        h.get_by_label(crate::locale::tr("Issues").as_ref()).click();
         h.run_steps(2);
         assert!(egui::Popup::is_id_open(&h.ctx, id));
-        assert!(h.query_by_label("No problems found.").is_some());
+        assert!(h.query_by_label(crate::locale::tr("No problems found.").as_ref()).is_some());
         h.key_press(egui::Key::Escape);
         h.run_steps(2);
         // A problem shows in the list, and Window > Issues opens it.
@@ -5995,11 +5999,11 @@ mod tests {
             .run_action(crate::commands::Action::ShowIssues);
         h.run_steps(3);
         assert!(egui::Popup::is_id_open(&h.ctx, id));
-        assert!(h.query_by_label("No problems found.").is_none());
+        assert!(h.query_by_label(crate::locale::tr("No problems found.").as_ref()).is_none());
         // Its whole row selects the object it's about.
         h.state_mut().set_selection(&[]);
         h.run_steps(2);
-        h.get_by_label("Issue: sun").click();
+        h.get_by_label(crate::locale::tr("Issue: sun").as_ref()).click();
         h.run_steps(2);
         let sun = h.state().names.iter().position(|n| n == "sun").unwrap();
         assert_eq!(h.state().sel_indices(), vec![sun]);
@@ -6141,7 +6145,7 @@ mod tests {
         );
         // A panel of settings dragged a little short of all of it: all of
         // it, fitted to what's in it (it doesn't scroll for a few points).
-        let panel = h.get_by_label("Transform panel height").rect();
+        let panel = h.get_by_label(crate::locale::tr("Transform panel height").as_ref()).rect();
         let at = Pos2::new(panel.center().x, panel.bottom() - 2.0);
         drag(&mut h, at, at - Vec2::new(0.0, 8.0));
         assert_eq!(h.state().dock.heights[PanelId::Transform.index()], None);
@@ -6454,7 +6458,7 @@ mod tests {
                 .with_size(Vec2::new(1180.0, 820.0))
                 .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
             h.run_steps(3);
-            h.get_by_label("Stitch").click();
+            h.get_by_label(crate::locale::tr("Stitch").as_ref()).click();
             h.run_steps(30);
             h
         };
@@ -6463,13 +6467,13 @@ mod tests {
         let shut = flyout(&h);
         assert!(shut.height() < 40.0, "just its header: {shut:?}");
         // Opened in the flyout: as tall as it is opened in the first place.
-        h.get_by_label("Stitch panel").click();
+        h.get_by_label(crate::locale::tr("Stitch panel").as_ref()).click();
         h.run_steps(30);
         let opened = flyout(&h);
         assert!(full.height() > 200.0, "{full:?}");
         assert_eq!(opened, full, "all of the panel, not a scroll of it");
         let header = h
-            .get_by_label("Stitch panel")
+            .get_by_label(crate::locale::tr("Stitch panel").as_ref())
             .accesskit_node()
             .bounding_box()
             .unwrap();
@@ -6478,7 +6482,7 @@ mod tests {
             "the header as wide as the flyout: {header:?} in {opened:?}"
         );
         // And back.
-        h.get_by_label("Stitch panel").click();
+        h.get_by_label(crate::locale::tr("Stitch panel").as_ref()).click();
         h.run_steps(30);
         assert_eq!(flyout(&h), shut);
     }
@@ -6516,7 +6520,7 @@ mod tests {
             .with_size(Vec2::new(1180.0, 900.0))
             .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
         h.run_steps(3);
-        h.get_by_label("Stitch").click();
+        h.get_by_label(crate::locale::tr("Stitch").as_ref()).click();
         h.run_steps(3);
         let check = |h: &Harness<'_, Studio>, label: &str| {
             h.query_all_by_label(label)
@@ -6567,7 +6571,7 @@ mod tests {
             .with_size(Vec2::new(1180.0, 600.0))
             .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
         h.run_steps(3);
-        h.get_by_label("Stitch").click();
+        h.get_by_label(crate::locale::tr("Stitch").as_ref()).click();
         h.run_steps(4);
         let at = |h: &Harness<'_, Studio>, label: &str| {
             h.get_by_label(label)
@@ -6586,7 +6590,7 @@ mod tests {
             "the settings run on past the flyout: {last:?} {flyout:?}"
         );
         // Scrolled to the end: the header is where it was, the end in sight.
-        h.get_by_label("Reset to Defaults").scroll_to_me();
+        h.get_by_label(crate::locale::tr("Reset to Defaults").as_ref()).scroll_to_me();
         h.run_steps(4);
         assert_eq!(at(&h, "Stitch panel"), header, "the header stays put");
         let last = at(&h, "Reset to Defaults");
@@ -6612,7 +6616,7 @@ mod tests {
                 .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
             h.run_steps(3);
             if flyout {
-                h.get_by_label("Transform").click();
+                h.get_by_label(crate::locale::tr("Transform").as_ref()).click();
             }
             h.run_steps(4);
             let mid = |label: &str| {
@@ -6653,7 +6657,7 @@ mod tests {
         h.run_steps(3);
         // No MCP server for an agent to work through: no Fix.
         assert!(h.state().mcp.is_none());
-        assert!(h.query_by_label("Fix").is_none(), "no agent to fix them");
+        assert!(h.query_by_label(crate::locale::tr("Fix").as_ref()).is_none(), "no agent to fix them");
         // An agent (a stand-in that answers and stops) and the server.
         let dir = std::env::temp_dir().join(format!("tl-fix-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -6683,7 +6687,7 @@ mod tests {
             s.review.notes[0].text = "longer rays".into();
         }
         h.run_steps(2);
-        h.get_by_label("Fix").click();
+        h.get_by_label(crate::locale::tr("Fix").as_ref()).click();
         h.run_steps(2);
         let sent = h
             .state()
@@ -6754,7 +6758,7 @@ fn motif_rows(fm: &mut Form, pr: &mut Params, pattern: bool) {
             }
         }
         if ui
-            .add(egui::Button::new("Remove").small())
+            .add(egui::Button::new(crate::locale::tr("Remove").into_owned()).small())
             .on_hover_text(if pattern {
                 "Back to a plain fill"
             } else {
@@ -6814,18 +6818,18 @@ fn motif_rows(fm: &mut Form, pr: &mut Params, pattern: bool) {
         let a = ui
             .add(crate::units::drag_mm(&mut w, 1.0..=50.0, 0.1))
             .labelled_by(lid)
-            .on_hover_text("How far apart the copies are, across");
-        ui.label("×");
+            .on_hover_text(crate::locale::tr("How far apart the copies are, across").into_owned());
+        ui.label(crate::locale::tr("×").into_owned());
         let b = ui
             .add(crate::units::drag_mm(&mut h, 1.0..=50.0, 0.1))
-            .on_hover_text("How far apart the rows of copies are");
+            .on_hover_text(crate::locale::tr("How far apart the rows of copies are").into_owned());
         if a.changed() || b.changed() {
             pr.tile = Some((w, h));
         }
         if pr.tile.is_some()
             && ui
-                .add(egui::Button::new("Fit").small())
-                .on_hover_text("Copies touching: the tile the motif's own size")
+                .add(egui::Button::new(crate::locale::tr("Fit").into_owned()).small())
+                .on_hover_text(crate::locale::tr("Copies touching: the tile the motif's own size").into_owned())
                 .clicked()
         {
             pr.tile = None;

@@ -474,12 +474,12 @@ impl Studio {
                         let accent = crate::theme::pal_ui(ui).accent;
                         ok = ui
                             .add(
-                                egui::Button::new(egui::RichText::new("OK").color(Color32::WHITE))
+                                egui::Button::new(egui::RichText::new(crate::locale::tr("OK").into_owned()).color(Color32::WHITE))
                                     .fill(accent),
                             )
                             .clicked()
                             || ui.input(|i| i.key_pressed(Key::Enter));
-                        cancel = ui.button("Cancel").clicked()
+                        cancel = ui.button(crate::locale::tr("Cancel").into_owned()).clicked()
                             || ui.input(|i| i.key_pressed(Key::Escape));
                     },
                 );
@@ -594,7 +594,7 @@ mod tests {
         h.drop_at(c);
         h.run_steps(2);
         assert!(h.state().shapes.dialog.is_some());
-        h.get_by_label("OK").click();
+        h.get_by_label(crate::locale::tr("OK").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().doc.shapes.len(), 1);
         let b = shape_bounds(&h.state().doc.shapes[0]);

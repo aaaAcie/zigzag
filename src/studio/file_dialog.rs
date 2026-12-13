@@ -16,6 +16,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::task::{Context, Poll, Wake, Waker};
 
 use crate::app::Studio;
@@ -25,6 +26,7 @@ use crate::app::Studio;
 pub(crate) enum Then {
     Open,
     Place,
+    TraceSource(zigzag::trace::TraceMode),
     SaveAs,
     Export(&'static str),
 }
@@ -120,6 +122,11 @@ pub(crate) struct Pending {
     answer: Answer,
 }
 
+pub(crate) struct EmbExportJob {
+    path: PathBuf,
+    result: Receiver<anyhow::Result<()>>,
+}
+
 enum Answer {
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Ready(Option<PathBuf>),
@@ -182,8 +189,22 @@ impl Studio {
         match p.then {
             Then::Open => self.load(&path),
             Then::Place => self.place_svg(&path),
+            Then::TraceSource(mode) => {
+                self.open_image_for_mode(&path, crate::trace_ui::Target::Replace, Some(mode));
+                return;
+            }
             Then::SaveAs => {
                 self.save(Some(&path));
+            }
+            Then::Export("emb") => {
+                let path = if path.extension().is_none() {
+                    path.with_extension("emb")
+                } else {
+                    path
+                };
+                if let Err(e) = self.start_emb_export(path) {
+                    self.status = format!("Couldn't export EMB: {e:#}");
+                }
             }
             Then::Export(ext) => {
                 self.status = match self.export_to(ext, &path) {
@@ -193,5 +214,46 @@ impl Studio {
             }
         }
         self.dirty = true;
+    }
+
+    fn start_emb_export(&mut self, path: PathBuf) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.emb_export.is_none(),
+            "a Wilcom export is already running"
+        );
+        self.plan_now();
+        let job = zigzag::wilcom::EmbExport::new(
+            &self.design,
+            &self.doc.settings.export_options(),
+            &path,
+        )?;
+        let (send, result) = mpsc::channel();
+        let ctx = self.egui_ctx.clone();
+        std::thread::Builder::new()
+            .name("wilcom-export".into())
+            .spawn(move || {
+                let result = job.run();
+                let _ = send.send(result);
+                if let Some(ctx) = ctx {
+                    ctx.request_repaint();
+                }
+            })?;
+        self.status = format!("Exporting {} through Wilcom…", path.display());
+        self.emb_export = Some(EmbExportJob { path, result });
+        Ok(())
+    }
+
+    pub(crate) fn poll_emb_export(&mut self) {
+        let Some(job) = &self.emb_export else { return };
+        self.status = match job.result.try_recv() {
+            Ok(Ok(())) => format!("Exported {}", job.path.display()),
+            Ok(Err(e)) => format!("Couldn't export {}: {e:#}", job.path.display()),
+            Err(TryRecvError::Disconnected) => format!(
+                "Wilcom export stopped before writing {}",
+                job.path.display()
+            ),
+            Err(TryRecvError::Empty) => return,
+        };
+        self.emb_export = None;
     }
 }

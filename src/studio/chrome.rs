@@ -61,6 +61,93 @@ impl Studio {
             {
                 self.run_action(Action::ToggleLeftDock);
             }
+            ui.add_space(6.0);
+            let was_adv = self.prefs.advanced;
+            crate::theme::segmented(
+                ui,
+                "studio-mode",
+                &mut self.prefs.advanced,
+                &[(false, "Simple"), (true, "Pro")],
+            );
+            if self.prefs.advanced != was_adv {
+                self.prefs.save();
+            }
+            let has_trace_source = self.trace_source.is_some();
+            let trace_mode = self.doc.trace_mode;
+            if has_trace_source || trace_mode.is_some() || !self.doc.shapes.is_empty() {
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(4.0);
+                let mode_label = caption(ui, "模式");
+                let busy_mode = self
+                    .retrace_job
+                    .as_ref()
+                    .filter(|j| j.rec == self.session.rec)
+                    .map(|j| j.mode);
+                let shown_mode = busy_mode.or(trace_mode);
+                let mut picked = None;
+                egui::ComboBox::from_id_salt("titlebar-trace-mode")
+                    .selected_text(shown_mode.map_or("未记录", crate::trace_ui::trace_mode_label))
+                    .width(176.0)
+                    .show_ui(ui, |ui| {
+                        for &m in crate::trace_ui::QUICK_TRACE_MODES {
+                            if ui
+                                .selectable_label(
+                                    shown_mode == Some(m),
+                                    crate::trace_ui::trace_mode_label(m),
+                                )
+                                .clicked()
+                            {
+                                picked = Some(m);
+                            }
+                        }
+                    })
+                    .response
+                    .labelled_by(mode_label.id);
+                if let Some(picked) = picked {
+                    if has_trace_source {
+                        self.quick_retrace_mode(&ctx, picked);
+                    } else {
+                        self.choose_trace_source(picked);
+                    }
+                }
+                let is_busy = self
+                    .retrace_job
+                    .as_ref()
+                    .is_some_and(|j| j.rec == self.session.rec);
+                if is_busy {
+                    ui.spinner();
+                    caption(ui, "转换中…");
+                } else if has_trace_source {
+                    if ui
+                        .button("调参")
+                        .on_hover_text("打开图片转换窗口，调整颜色数、尺寸或重新提纯")
+                        .clicked()
+                    {
+                        self.open_retrace_modal();
+                    }
+                    let ref_btn = ui
+                        .selectable_label(self.ref_preview.open, "参考图")
+                        .on_hover_text("在画布旁悬浮显示原图 / 提纯稿参考窗，方便对照检查针迹");
+                    if ref_btn.clicked() {
+                        self.ref_preview.open = !self.ref_preview.open;
+                    }
+                } else if ui
+                    .button("选择原图…")
+                    .on_hover_text("选择原图，预览新的转换模式，再应用到当前画布")
+                    .clicked()
+                {
+                    self.choose_trace_source(trace_mode.unwrap_or(zigzag::trace::TraceMode::Contour));
+                }
+            }
+            ui.add_space(4.0);
+            if ui
+                .button("提纯库")
+                .on_hover_text("直接从 ~/Documents/ZigZag/提纯库/ 打开已保存的提纯底稿 (PNG)，免重跑 AI 直接选模式")
+                .clicked()
+            {
+                self.open_cleaned_library();
+            }
             // (No document name here: the tabs show it and its edited dot,
             // and the window's own title, for the Window menu and Mission
             // Control, is kept by `update_title`.)
@@ -73,37 +160,55 @@ impl Studio {
                 if self.sends_direct() {
                     self.send_button(ui);
                 }
-                let share = icon_button(
-                    ui,
-                    Icon::Share,
-                    "Share and Export",
-                    self.share.open.is_some(),
-                    28.0,
-                );
-                // (The panel hangs from it: see `share.rs`.)
-                self.share.anchor = Some(share.rect);
-                if share.clicked() {
-                    self.toggle_share_panel();
+                if !self.prefs.advanced {
+                    let export = ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(crate::locale::tr("导出").into_owned())
+                                    .size(12.0)
+                                    .color(Color32::WHITE),
+                            )
+                            .fill(p.accent)
+                            .corner_radius(5.0),
+                        )
+                        .on_hover_text(crate::locale::tr("检查图案并导出绣花机可用的刺绣文件").into_owned());
+                    self.share.anchor = Some(export.rect);
+                    if export.clicked() {
+                        self.toggle_share_panel();
+                    }
+                } else {
+                    let share = icon_button(
+                        ui,
+                        Icon::Share,
+                        "分享与导出",
+                        self.share.open.is_some(),
+                        28.0,
+                    );
+                    // (The panel hangs from it: see `share.rs`.)
+                    self.share.anchor = Some(share.rect);
+                    if share.clicked() {
+                        self.toggle_share_panel();
+                    }
                 }
-                let view = icon_button(ui, Icon::ViewOptions, "View Options", false, 28.0);
+                let view = icon_button(ui, Icon::ViewOptions, "视图选项", false, 28.0);
                 egui::Popup::from_toggle_button_response(&view)
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show(|ui| {
                         ui.set_min_width(200.0);
-                        ui.checkbox(&mut self.view_tools.grid, "Grid");
-                        ui.checkbox(&mut self.view_tools.points, "Needle points");
+                        ui.checkbox(&mut self.view_tools.grid, crate::locale::tr("Grid").into_owned());
+                        ui.checkbox(&mut self.view_tools.points, crate::locale::tr("落针点").into_owned());
                         if ui
-                            .checkbox(&mut self.prefs.show_jumps, "Jump stitches")
+                            .checkbox(&mut self.prefs.show_jumps, "跳针")
                             .changed()
                         {
                             self.prefs.save();
                         }
                         ui.horizontal(|ui| {
                             ui.color_edit_button_srgb(&mut self.doc.settings.cloth);
-                            ui.label("Fabric color");
+                            ui.label(crate::locale::tr("布料颜色").into_owned());
                         });
                         ui.separator();
-                        if ui.button("Zoom to Fit").clicked() {
+                        if ui.button(crate::locale::tr("适合窗口").into_owned()).clicked() {
                             self.request_fit();
                         }
                     });
@@ -124,6 +229,7 @@ impl Studio {
     pub(crate) fn export_list(&mut self, ui: &mut egui::Ui) -> bool {
         let mut chose = None;
         let on = !self.design.blocks.is_empty();
+        let emb_available = on && self.emb_export.is_none();
         let row = crate::share::format_row;
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -134,7 +240,7 @@ impl Studio {
             {
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
-                    caption(ui, "Your machine");
+                    caption(ui, "你的绣花机");
                 });
                 if row(ui, &ext.to_uppercase(), &name, false, on).clicked() {
                     chose = Some(ext);
@@ -143,7 +249,7 @@ impl Studio {
             }
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                caption(ui, "Machine files");
+                caption(ui, "机器刺绣文件");
             });
             for (ext, label) in zigzag::formats::MACHINE_FORMATS {
                 // "PES (Brother, Baby Lock: …)": the brands, without the brackets.
@@ -155,7 +261,10 @@ impl Studio {
                 }
             }
             crate::share::divider(ui);
-            if row(ui, "HTML", "Production worksheet", false, on).clicked() {
+            if row(ui, "EMB", "Wilcom", false, emb_available).clicked() {
+                chose = Some("emb");
+            }
+            if row(ui, "HTML", "生产工艺单", false, on).clicked() {
                 chose = Some("html");
             }
         });
@@ -170,8 +279,8 @@ impl Studio {
 
     /// The toolbar's Send: the Skitch window (connecting to the Skitch).
     fn send_button(&mut self, ui: &mut egui::Ui) {
-        if icon_button(ui, Icon::Send, "Send to Skitch", self.machine.open, 28.0)
-            .on_hover_text("Sew it on your Skitch")
+        if icon_button(ui, Icon::Send, "发送到 Skitch", self.machine.open, 28.0)
+            .on_hover_text(crate::locale::tr("在 Skitch 上开始刺绣").into_owned())
             .clicked()
         {
             self.send_action();
@@ -185,6 +294,12 @@ impl Studio {
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.add_space(8.0);
             for (t, label, key) in TOOLS {
+                // In Simple mode, keep only everyday tools (Select, Hand, Text, Shape).
+                if !self.prefs.advanced
+                    && !matches!(t, Tool::Select | Tool::Hand | Tool::Text | Tool::Shape)
+                {
+                    continue;
+                }
                 // Groups: the Pen's (Pen, Add / Delete Anchor Point, Anchor
                 // Point) and the shapes', each in one slot with a flyout.
                 match t {
@@ -202,17 +317,20 @@ impl Studio {
                     }
                     Tool::Shape => {
                         self.group_button(ui, crate::flyout::Group::Shape);
+                        if !self.prefs.advanced {
+                            continue;
+                        }
                         // Rotate comes after the drawing tools, as in
                         // Illustrator. (Not one of `TOOLS`: R alone is
                         // the Run stitch, so its key is Shift+R.)
                         let r = icon_button(
                             ui,
                             Icon::RotateTool,
-                            "Rotate",
+                            "旋转",
                             self.tool == Tool::Rotate,
                             30.0,
                         )
-                        .on_hover_text("Rotate (Shift+R)");
+                        .on_hover_text(crate::locale::tr("旋转（Shift+R）").into_owned());
                         if r.clicked() {
                             self.set_tool(Tool::Rotate);
                         }
@@ -413,11 +531,11 @@ impl Studio {
                 if icon_button(
                     ui,
                     icon,
-                    if self.playing { "Pause" } else { "Play" },
+                    if self.playing { "暂停" } else { "播放" },
                     false,
                     22.0,
                 )
-                .on_hover_text("Play the stitch-out (Space)")
+                .on_hover_text(crate::locale::tr("播放刺绣过程（空格键）").into_owned())
                 .clicked()
                 {
                     self.toggle_play();
@@ -430,9 +548,9 @@ impl Studio {
                     total > 0,
                     egui::Slider::new(&mut pos, 0..=total.max(1)).show_value(false),
                 )
-                .on_hover_text("Scrub through the sewing order");
+                .on_hover_text(crate::locale::tr("拖动查看刺绣顺序").into_owned());
             slider.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Slider, total > 0, "Stitch position")
+                egui::WidgetInfo::labeled(egui::Role::Slider, total > 0, "针迹进度")
             });
             if slider.changed() {
                 self.playing = false;
@@ -460,7 +578,7 @@ impl Studio {
                     }
                 })
                 .response
-                .on_hover_text("Playback speed");
+                .on_hover_text(crate::locale::tr("播放速度").into_owned());
             ui.add_space(8.0);
             use crate::canvas::StitchView;
             crate::theme::segmented(
@@ -468,29 +586,69 @@ impl Studio {
                 "stitch-view",
                 &mut self.view_tools.stitch_view,
                 &[
-                    (StitchView::Thread, "Thread"),
-                    (StitchView::Lines, "Stitch Lines"),
+                    (StitchView::Thread, "线迹质感"),
+                    (StitchView::Finished, "成品预览"),
+                    (StitchView::Lines, "针迹线"),
                 ],
             );
+            ui.add_space(6.0);
+            let trim_btn = ui
+                .selectable_label(
+                    self.prefs.minimal_trims,
+                    egui::RichText::new(crate::locale::tr("尽量减少剪线").into_owned()).size(11.0),
+                )
+                .on_hover_text(
+                    crate::locale::tr("Enable full trim-minimization routing (fill graph, region order, and hidden travel) to minimize thread cuts").into_owned(),
+                );
+            if trim_btn.clicked() {
+                self.prefs.minimal_trims = !self.prefs.minimal_trims;
+                self.prefs.save();
+                self.planner.expect_slow();
+                self.dirty = true;
+            }
             let b = self.design_bounds();
-            let stats = format!(
-                "{} · {} colors · {} trims · ~{:.0} min",
-                crate::units::fmt_size(b.width(), b.height()),
-                self.design.blocks.len(),
-                self.design.trim_count(),
-                (total as f64 / SPM).ceil()
-            );
+            let mut unique: Vec<[u8; 3]> = self.design.blocks.iter().map(|b| b.color).collect();
+            unique.sort_unstable();
+            unique.dedup();
+            let n_colors = unique.len();
+            let n_stops = self.design.blocks.len();
+            let color_text = if n_stops > n_colors {
+                format!("{n_colors} 种颜色（{n_stops} 段）")
+            } else {
+                format!("{n_colors} 种颜色")
+            };
+            let stats = if !self.prefs.advanced {
+                let ready = if self.issues.is_empty() {
+                    "已就绪"
+                } else {
+                    "请检查提示"
+                };
+                format!(
+                    "{ready} · {color_text} · {} 次剪线 · 约 {:.0} 分钟",
+                    self.design.trim_count(),
+                    (total as f64 / SPM).ceil()
+                )
+            } else {
+                format!(
+                    "{} · {color_text} · {} 次剪线 · 约 {:.0} 分钟",
+                    crate::units::fmt_size(b.width(), b.height()),
+                    self.design.trim_count(),
+                    (total as f64 / SPM).ceil()
+                )
+            };
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.issues_button(ui);
                 self.machine_chip(ui);
-                self.mcp_chip(ui);
-                ui.add_space(4.0);
-                self.units_picker(ui);
+                if self.prefs.advanced {
+                    self.mcp_chip(ui);
+                    ui.add_space(4.0);
+                    self.units_picker(ui);
+                }
                 if self.planner.pending {
                     // A big design re-planning on the worker: the stitches
                     // shown are the last plan's until it's done.
                     ui.label(
-                        egui::RichText::new("Updating stitches…")
+                        egui::RichText::new(crate::locale::tr("Updating stitches…").into_owned())
                             .size(11.0)
                             .color(p.secondary),
                     );
@@ -498,7 +656,7 @@ impl Studio {
                 }
                 ui.label(egui::RichText::new(stats).size(11.0).color(p.secondary))
                     .on_hover_text(format!(
-                        "Estimate at {SPM} stitches/min. Planned in {:.1} ms.",
+                        "按每分钟 {SPM} 针估算。规划耗时 {:.1} 毫秒。",
                         self.plan_ms
                     ));
                 ui.add_space(12.0);
@@ -519,7 +677,7 @@ impl Studio {
                 }
             })
             .response
-            .on_hover_text("Units for sizes, positions, the grid and measuring");
+            .on_hover_text(crate::locale::tr("设置尺寸、位置、网格和测量工具的单位").into_owned());
         if u != self.dock.units {
             self.set_units(u);
         }
@@ -550,7 +708,7 @@ impl Studio {
             .layout_no_wrap(text, egui::FontId::proportional(11.5), color);
         let w = 26.0 + if n == 0 { 0.0 } else { galley.size().x + 4.0 };
         let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 22.0), egui::Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Issues"));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "问题检查"));
         let popup_id = egui::Id::unique("issues-popover");
         let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
         if resp.hovered() || open {
@@ -573,9 +731,9 @@ impl Studio {
             );
         }
         let resp = resp.on_hover_text(match n {
-            0 => "No problems found".to_string(),
-            1 => "1 issue".to_string(),
-            n => format!("{n} issues"),
+            0 => "未发现问题".to_string(),
+            1 => "1 个问题".to_string(),
+            n => format!("{n} 个问题"),
         });
         if std::mem::take(&mut self.open_issues) && !open {
             egui::Popup::open_id(ui.ctx(), popup_id);
@@ -626,7 +784,7 @@ impl Studio {
                     |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("Issues").size(12.0).color(p.text));
+                            ui.label(egui::RichText::new(crate::locale::tr("问题检查").into_owned()).size(12.0).color(p.text));
                             if n > 0 {
                                 ui.label(
                                     egui::RichText::new(n.to_string())
@@ -642,7 +800,7 @@ impl Studio {
                                             .add_enabled(
                                                 !busy,
                                                 egui::Button::new(
-                                                    egui::RichText::new("Fix")
+                                                    egui::RichText::new(crate::locale::tr("修复").into_owned())
                                                         .size(12.0)
                                                         .color(Color32::WHITE),
                                                 )
@@ -651,10 +809,10 @@ impl Studio {
                                                 .stroke(Stroke::NONE),
                                             )
                                             .on_hover_text(format!(
-                                                "Ask {} to fix these in the design",
+                                                "让 {} 修复图案中的这些问题",
                                                 self.agent.kind.name()
                                             ))
-                                            .on_disabled_hover_text("The agent is working");
+                                            .on_disabled_hover_text(crate::locale::tr("AI 助手正在处理中").into_owned());
                                         fix = b.clicked();
                                     },
                                 );
@@ -679,10 +837,11 @@ impl Studio {
     fn status_message(&mut self, ui: &mut egui::Ui) {
         let p = pal_ui(ui);
         let w = ui.available_width();
+        let status = crate::locale::tr(&self.status);
         ui.add_sized(
             [w, 18.0],
             egui::Label::new(
-                egui::RichText::new(&self.status)
+                egui::RichText::new(status.as_ref())
                     .size(11.0)
                     .color(p.secondary),
             )

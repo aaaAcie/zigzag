@@ -156,11 +156,13 @@ impl Studio {
                                 let a = crate::widgets::allowed_kinds(&self.doc.shapes[i]);
                                 allowed.retain(|k| a.contains(k));
                             }
-                            let label = kind.map_or("Mixed", crate::widgets::kind_name);
+                            let label = crate::locale::tr(
+                                kind.map_or("Mixed", crate::widgets::kind_name),
+                            );
                             let (r, resp) =
                                 ui.allocate_exact_size(Vec2::new(KIND_W, BUTTON), Sense::click());
                             resp.widget_info(|| {
-                                egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Stitch type")
+                                egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "针法")
                             });
                             let open = egui::Popup::is_id_open(
                                 ui.ctx(),
@@ -183,7 +185,7 @@ impl Studio {
                             ui.painter().text(
                                 egui::pos2(r.left() + 28.0, r.center().y),
                                 egui::Align2::LEFT_CENTER,
-                                label,
+                                label.as_ref(),
                                 egui::FontId::proportional(12.0),
                                 p.text,
                             );
@@ -225,9 +227,9 @@ impl Studio {
                                     egui::Role::Button,
                                     true,
                                     if thread == SelThread::Mixed {
-                                        "Thread color: several"
+                                        "绣线颜色：多种"
                                     } else {
-                                        "Thread color"
+                                        "绣线颜色"
                                     },
                                 )
                             });
@@ -249,15 +251,15 @@ impl Studio {
                                         egui::StrokeKind::Inside,
                                     );
                                     format!(
-                                        "Thread: {}",
-                                        crate::threads::nearest(self.view_tools.brand, color).1
+                                        "绣线：{}",
+                                        crate::locale::tr(crate::threads::nearest(self.view_tools.brand, color).1)
                                     )
                                 }
                                 // Layers in different threads (or, never
                                 // here, none): no one color to show.
                                 _ => {
                                     crate::threads::paint_mixed(ui.painter(), sw, 4.0, &p);
-                                    "Several threads · click to pick one for all the selected layers"
+                                    "包含多种绣线 · 点击可为所有选中图层统一选择颜色"
                                         .to_string()
                                 }
                             };
@@ -285,7 +287,7 @@ impl Studio {
                                         );
                                     })
                                     .response
-                                    .on_hover_text("Font");
+                                    .on_hover_text(crate::locale::tr("Font").into_owned());
                                 if changed {
                                     crate::lettering::picked_font(&mut spec, &fonts);
                                 }
@@ -305,10 +307,10 @@ impl Studio {
                                 if r.drag_stopped() || r.lost_focus() {
                                     changed = true;
                                 }
-                                r.on_hover_text("Letter height");
+                                r.on_hover_text(crate::locale::tr("Letter height").into_owned());
                                 if ui
-                                    .toggle_value(&mut spec.bold, egui::RichText::new("B").strong())
-                                    .on_hover_text("Bold")
+                                    .toggle_value(&mut spec.bold, egui::RichText::new(crate::locale::tr("B").into_owned()).strong())
+                                    .on_hover_text(crate::locale::tr("Bold").into_owned())
                                     .changed()
                                 {
                                     changed = true;
@@ -316,9 +318,9 @@ impl Studio {
                                 if ui
                                     .toggle_value(
                                         &mut spec.italic,
-                                        egui::RichText::new("I").italics(),
+                                        egui::RichText::new(crate::locale::tr("I").into_owned()).italics(),
                                     )
-                                    .on_hover_text("Italic")
+                                    .on_hover_text(crate::locale::tr("Italic").into_owned())
                                     .changed()
                                 {
                                     changed = true;
@@ -351,19 +353,19 @@ impl Studio {
                             separator(ui);
                             if single.is_some()
                                 && icon_button(ui, Icon::Direct, "Edit Points", false, BUTTON)
-                                    .on_hover_text("Edit points (Direct Selection, A)")
+                                    .on_hover_text(crate::locale::tr("Edit points (Direct Selection, A)").into_owned())
                                     .clicked()
                             {
                                 act = Some(Action::Tool(Tool::Direct));
                             }
                             if icon_button(ui, Icon::RoundCorner, "Round Corners", false, BUTTON)
-                                .on_hover_text("Round Corners…")
+                                .on_hover_text(crate::locale::tr("Round Corners…").into_owned())
                                 .clicked()
                             {
                                 act = Some(Action::RoundCorners);
                             }
                             if icon_button(ui, Icon::Simplify, "Simplify", false, BUTTON)
-                                .on_hover_text("Simplify… (fewer points, smoother curves)")
+                                .on_hover_text(crate::locale::tr("Simplify… (fewer points, smoother curves)").into_owned())
                                 .clicked()
                             {
                                 act = Some(Action::SimplifyPath);
@@ -385,7 +387,7 @@ impl Studio {
                             }
                             if idx.len() >= 2
                                 && icon_button(ui, Icon::PathUnite, "Unite", false, BUTTON)
-                                    .on_hover_text("Unite into one shape (Pathfinder)")
+                                    .on_hover_text(crate::locale::tr("Unite into one shape (Pathfinder)").into_owned())
                                     .clicked()
                             {
                                 act = Some(Action::Pathfinder(Pathfinder::Unite));
@@ -588,7 +590,7 @@ impl Studio {
                                 ui.add_space(gap);
                             }
                             if icon_button(ui, Icon::NoOutline, "Remove outline", false, BUTTON)
-                                .on_hover_text("Remove the outline")
+                                .on_hover_text(crate::locale::tr("Remove the outline").into_owned())
                                 .clicked()
                             {
                                 outline_removed = true;
@@ -862,9 +864,9 @@ mod tests {
             h.state_mut().set_selection(&[i]);
             h.run_steps(3);
         };
-        let bar = |h: &Harness<'_, Studio>| h.get_by_label("Move Task Bar").rect().min;
+        let bar = |h: &Harness<'_, Studio>| h.get_by_label(crate::locale::tr("Move Task Bar").as_ref()).rect().min;
         let drag = |h: &mut Harness<'_, Studio>, by: Vec2| {
-            let from = h.get_by_label("Move Task Bar").rect().center();
+            let from = h.get_by_label(crate::locale::tr("Move Task Bar").as_ref()).rect().center();
             h.hover_at(from);
             h.run_steps(1);
             h.drag_at(from);
@@ -877,7 +879,7 @@ mod tests {
             h.run_steps(3);
         };
         let menu = |h: &mut Harness<'_, Studio>, item: &str| {
-            h.get_by_label("Task bar options").click();
+            h.get_by_label(crate::locale::tr("Task bar options").as_ref()).click();
             h.run_steps(2);
             h.get_by_label(item).click();
             h.run_steps(3);
@@ -914,7 +916,7 @@ mod tests {
         // Never off the canvas.
         drag(&mut h, Vec2::new(-3000.0, -3000.0));
         let canvas = h.state().canvas_rect;
-        let top_left = h.get_by_label("Stitch type").rect().min;
+        let top_left = h.get_by_label(crate::locale::tr("Stitch type").as_ref()).rect().min;
         assert!(canvas.contains(top_left), "{top_left:?} in {canvas:?}");
         // Reset: by the selection again, and following it.
         menu(&mut h, "Reset Bar Position");
@@ -935,30 +937,30 @@ mod tests {
             );
         h.run_steps(4);
         assert!(
-            h.query_by_label("Stitch type").is_none(),
+            h.query_by_label(crate::locale::tr("Stitch type").as_ref()).is_none(),
             "nothing selected, no bar"
         );
         let sun = h.state().names.iter().position(|n| n == "sun").unwrap();
         h.state_mut().set_selection(&[sun]);
         h.run_steps(3);
-        assert!(h.query_by_label("Stitch type").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Stitch type").as_ref()).is_some());
         // Under the selection.
-        let bar = h.get_by_label("Stitch type").rect();
+        let bar = h.get_by_label(crate::locale::tr("Stitch type").as_ref()).rect();
         let b = h.state().selection_bounds();
         let below = h.state().view.to_screen(h.state().canvas_rect, b.max).y;
         assert!(bar.top() > below, "{bar:?} under {below}");
         // Duplicate from the bar.
         let n = h.state().doc.shapes.len();
-        h.get_all_by_label("Duplicate")
+        h.get_all_by_label(crate::locale::tr("Duplicate").as_ref())
             .find(|n| (n.rect().top() - bar.top()).abs() <= 2.0)
             .expect("the bar's Duplicate")
             .click();
         h.run_steps(3);
         assert_eq!(h.state().doc.shapes.len(), n + 1);
         // Satin from its menu.
-        h.get_by_label("Stitch type").click();
+        h.get_by_label(crate::locale::tr("Stitch type").as_ref()).click();
         h.run_steps(2);
-        h.get_all_by_label("Satin")
+        h.get_all_by_label(crate::locale::tr("Satin").as_ref())
             .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
             .unwrap()
             .click();
@@ -974,7 +976,7 @@ mod tests {
         let n = h.state().doc.shapes.len();
         let shape = h.state().sel_index().unwrap();
         let bar_outline = |h: &Harness<Studio>| {
-            h.get_all_by_label("Outline")
+            h.get_all_by_label(crate::locale::tr("Outline").as_ref())
                 .find(|n| n.rect().top() >= bar.top() - 2.0 && n.rect().height() < 40.0)
                 .expect("the bar's Outline")
                 .rect()
@@ -997,7 +999,7 @@ mod tests {
             h.run_steps(3);
         };
         assert!(
-            h.query_by_label("Outline thread").is_none(),
+            h.query_by_label(crate::locale::tr("Outline thread").as_ref()).is_none(),
             "no outline, no row for it"
         );
         let at = bar_outline(&h);
@@ -1012,12 +1014,12 @@ mod tests {
         );
         assert!(h.state().outline_on(shape));
         // The bar has a second row for it now: how it's sewn…
-        let main = h.get_by_label("Stitch type").rect();
-        let thread = h.get_by_label("Outline thread").rect();
+        let main = h.get_by_label(crate::locale::tr("Stitch type").as_ref()).rect();
+        let thread = h.get_by_label(crate::locale::tr("Outline thread").as_ref()).rect();
         assert!(thread.top() > main.bottom(), "{thread:?} under {main:?}");
         let was = h.state().doc.shapes[shape].params.kind;
         let at = h
-            .get_all_by_label("Satin")
+            .get_all_by_label(crate::locale::tr("Satin").as_ref())
             .find(|n| (n.rect().center().y - thread.center().y).abs() <= 4.0)
             .expect("the outline bar's Satin")
             .rect()
@@ -1028,14 +1030,14 @@ mod tests {
             Some(zigzag::params::Kind::Satin)
         );
         assert_eq!(h.state().doc.shapes[shape].params.kind, was);
-        assert!(h.query_by_label("Outline width").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Outline width").as_ref()).is_some());
         // …and its thread: the picker opened from it colors the outline,
         // not the selected shape (opened anywhere else, the selection).
-        let at = h.get_by_label("Outline thread").rect().center();
+        let at = h.get_by_label(crate::locale::tr("Outline thread").as_ref()).rect().center();
         click(&mut h, at);
         assert!(h.state().picker.is_some());
         assert_eq!(h.state().picker_targets(), [outline]);
-        assert!(h.query_by_label("Outline Thread Color").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Outline Thread Color").as_ref()).is_some());
         // (And never the outline again by accident: closed, then opened
         // from the shape's own swatch just above, which sits at the very
         // same place on screen, it's the shape's.)
@@ -1043,7 +1045,7 @@ mod tests {
         h.run_steps(2);
         assert_eq!(h.state().picker_for, None);
         let at = h
-            .get_all_by_label("Thread color")
+            .get_all_by_label(crate::locale::tr("Thread color").as_ref())
             .find(|n| (n.rect().center().y - main.center().y).abs() < 20.0)
             .expect("the shape's swatch")
             .rect()
@@ -1051,7 +1053,7 @@ mod tests {
         click(&mut h, at);
         assert!(h.state().picker.is_some());
         assert_eq!(h.state().picker_targets(), [shape]);
-        assert!(h.query_by_label("Outline Thread Color").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Outline Thread Color").as_ref()).is_none());
         // Open for the shape, the outline's swatch makes it the outline's.
         h.state_mut().open_picker(egui::pos2(300.0, 300.0), None);
         assert_eq!(h.state().picker_targets(), [shape]);
@@ -1078,7 +1080,7 @@ mod tests {
         click(&mut h, at);
         assert!(h.state().layout.outline_row_closed);
         assert!(
-            h.query_by_label("Outline thread").is_none(),
+            h.query_by_label(crate::locale::tr("Outline thread").as_ref()).is_none(),
             "its row is closed"
         );
         assert!(h.state().outline_on(shape));
@@ -1090,16 +1092,16 @@ mod tests {
         let at = bar_outline(&h);
         click(&mut h, at);
         assert!(!h.state().layout.outline_row_closed);
-        assert!(h.query_by_label("Outline thread").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Outline thread").as_ref()).is_some());
         assert_eq!(h.state().sel_index(), Some(shape));
         // The struck-through outline in the row removes it (one undo brings it
         // back, as it was); the shape stays, and stays selected.
-        let at = h.get_by_label("Remove outline").rect().center();
+        let at = h.get_by_label(crate::locale::tr("Remove outline").as_ref()).rect().center();
         click(&mut h, at);
         assert_eq!(h.state().doc.shapes.len(), n, "{}", h.state().status);
         assert!(!h.state().outline_on(shape) && h.state().outline_index(shape).is_none());
         assert_eq!(h.state().sel_index(), Some(shape));
-        assert!(h.query_by_label("Outline thread").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Outline thread").as_ref()).is_none());
         assert!(h.state_mut().apply_history(crate::app::History::Undo));
         h.run_steps(3);
         assert!(h.state().outline_on(shape));
@@ -1110,14 +1112,14 @@ mod tests {
         );
         // Added while the row is closed (another shape's was), the row
         // opens: there's an outline to set up.
-        let at = h.get_by_label("Remove outline").rect().center();
+        let at = h.get_by_label(crate::locale::tr("Remove outline").as_ref()).rect().center();
         click(&mut h, at);
         h.state_mut().layout.outline_row_closed = true;
         let at = bar_outline(&h);
         click(&mut h, at);
         assert!(h.state().outline_on(shape));
         assert!(!h.state().layout.outline_row_closed);
-        assert!(h.query_by_label("Outline thread").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Outline thread").as_ref()).is_some());
         let outline = h.state().outline_index(shape).unwrap();
         // The outline picked by itself (from its row in Layers, for the
         // rest of its stitch settings) has a bar of its own, and no
@@ -1125,18 +1127,18 @@ mod tests {
         h.state_mut().set_selection(&[outline]);
         h.run_steps(3);
         assert_eq!(h.state().sel_index(), Some(outline));
-        assert!(h.query_by_label("Stitch type").is_some());
-        assert!(h.query_by_label("Outline thread").is_none());
-        assert!(h.query_by_label("Remove outline").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Stitch type").as_ref()).is_some());
+        assert!(h.query_by_label(crate::locale::tr("Outline thread").as_ref()).is_none());
+        assert!(h.query_by_label(crate::locale::tr("Remove outline").as_ref()).is_none());
         h.state_mut().set_selection(&[shape]);
         h.run_steps(3);
         // Hidden from the View menu's action, it stays hidden.
         h.state_mut().run_action(Action::ToggleTaskBar);
         h.run_steps(2);
-        assert!(h.query_by_label("Stitch type").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Stitch type").as_ref()).is_none());
         h.state_mut().run_action(Action::ToggleTaskBar);
         h.run_steps(2);
-        assert!(h.query_by_label("Stitch type").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Stitch type").as_ref()).is_some());
     }
     #[test]
     fn a_shape_picked_with_its_outline_is_still_the_shape() {
@@ -1193,10 +1195,10 @@ mod tests {
         h.state_mut().set_selection(&[patch, outline]);
         h.run_steps(3);
         assert_eq!(h.state().subjects(), [patch]);
-        assert!(h.query_by_label("Outline thread").is_some());
-        assert!(h.query_by_label("Thread color: several").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Outline thread").as_ref()).is_some());
+        assert!(h.query_by_label(crate::locale::tr("Thread color: several").as_ref()).is_none());
         let in_bar = |h: &Harness<Studio>, label: &str| {
-            let bar = h.get_by_label("Stitch type").rect();
+            let bar = h.get_by_label(crate::locale::tr("Stitch type").as_ref()).rect();
             h.query_all_by_label(label)
                 .any(|n| (n.rect().center().y - bar.center().y).abs() < 20.0)
         };
@@ -1215,7 +1217,7 @@ mod tests {
         h.state_mut().set_selection(&[patch, outline, dot]);
         h.run_steps(3);
         assert_eq!(h.state().subjects(), [patch, dot]);
-        assert!(h.query_by_label("Outline thread").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Outline thread").as_ref()).is_none());
         assert!(in_bar(&h, "Unite"));
     }
     #[test]
@@ -1258,7 +1260,7 @@ mod tests {
             assert_eq!(h.state().doc.shapes[outline].params.width, None);
             assert!((width(&h) - 120.0).abs() < 0.5);
         }
-        assert!(h.query_by_label("Outline width").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Outline width").as_ref()).is_some());
         // One set by hand past the field's range (an agent can ask for up
         // to 20 mm) is left as set, too.
         h.state_mut().doc.shapes[outline].params.width = Some(14.0);

@@ -117,7 +117,7 @@ impl Studio {
                             )
                             .labelled_by(lid)
                             .on_hover_text(
-                                "Merge the threads most alike until this many are left. Each pair becomes the one that sews more, so they stay real threads.",
+                                "将相近的绣线颜色合并，最终只保留这么多颜色（例如选 2 表示整幅图只保留 2 种绣线，而不是减掉 2 种）。",
                             );
                         r.widget_info(|| {
                             egui::WidgetInfo::labeled(egui::Role::Slider, true, "Threads to keep")
@@ -126,9 +126,9 @@ impl Studio {
                             d.opt.threads = (n < d.threads).then_some(n);
                         }
                         ui.label(if n < d.threads {
-                            format!("{n} of {}", d.threads)
+                            format!("保留 {n} / {} 种", d.threads)
                         } else {
-                            format!("all {}", d.threads)
+                            format!("全部 {} 种", d.threads)
                         });
                     });
                     fm.row("Details", |ui, lid| {
@@ -142,7 +142,7 @@ impl Studio {
                             )
                             .labelled_by(lid)
                             .on_hover_text(
-                                "Take out layers smaller than this across: details too small to sew well, each of which costs a stop. Lettering is left alone.",
+                                "删掉尺寸小于该值的小色块/小图层（用于去掉零碎小细节；注意这不是绣花机的最小针距，防断针的最小针距请在「设置 › 绣花机」中设置）。",
                             );
                         r.widget_info(|| {
                             egui::WidgetInfo::labeled(
@@ -170,7 +170,7 @@ impl Studio {
                             )
                             .labelled_by(lid)
                             .on_hover_text(
-                                "Sew across gaps up to this long instead of cutting the thread (the Document panel's Connect). These stitches show on the fabric.",
+                                crate::locale::tr("Sew across gaps up to this long instead of cutting the thread (the Document panel's Connect). These stitches show on the fabric.").into_owned(),
                             );
                         r.widget_info(|| {
                             egui::WidgetInfo::labeled(
@@ -182,9 +182,9 @@ impl Studio {
                         ui.add(crate::units::drag_mm(mm, least..=most, 0.1));
                     });
                     fm.row("Order", |ui, _| {
-                        ui.checkbox(&mut d.opt.group, "Sew each thread together")
+                        ui.checkbox(&mut d.opt.group, crate::locale::tr("Sew each thread together").into_owned())
                             .on_hover_text(
-                                "Reorder the layers so each thread sews in as few goes as the layering allows (Group Colors)",
+                                crate::locale::tr("Reorder the layers so each thread sews in as few goes as the layering allows (Group Colors)").into_owned(),
                             );
                     });
                     fm.row("Unite", |ui, _| {
@@ -226,7 +226,7 @@ impl Studio {
                         || ui.input(|i| i.key_pressed(Key::Escape));
                     reset = dialog::apart(ui, |ui| {
                         dialog::secondary(ui, "Reset")
-                            .on_hover_text("Back to the design as it was")
+                            .on_hover_text(crate::locale::tr("Back to the design as it was").into_owned())
                             .clicked()
                     });
                 });
@@ -403,7 +403,7 @@ mod tests {
         h.state_mut().run_action(Action::SimplifyDesign);
         h.run_steps(3);
         assert!(h.state().previewing());
-        assert!(h.query_by_label("Simplify Design").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Simplify Design").as_ref()).is_some());
         // Down to three threads, without the speck: on the canvas at once.
         {
             let d = h.state_mut().layout.design_dialog.as_mut().unwrap();
@@ -415,10 +415,10 @@ mod tests {
         assert_eq!(d.report().threads, (5, 3));
         assert_eq!(d.report().removed, 1);
         assert_eq!(h.state().doc.shapes.len(), shapes - 1);
-        assert!(h.query_by_label("Threads: 5 to 3").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Threads: 5 to 3").as_ref()).is_some());
         let undo = h.state().undo.len();
         // Cancel: the design as it was.
-        h.get_by_label("Cancel").click();
+        h.get_by_label(crate::locale::tr("Cancel").as_ref()).click();
         h.run_steps(4);
         assert!(h.state().layout.design_dialog.is_none());
         assert_eq!(h.state().doc.shapes.len(), shapes);
@@ -433,7 +433,7 @@ mod tests {
             d.opt.min_size_mm = 1.0;
         }
         h.run_steps(4);
-        h.get_by_label("OK").click();
+        h.get_by_label(crate::locale::tr("OK").as_ref()).click();
         h.run_steps(4);
         assert!(h.state().layout.design_dialog.is_none());
         let after = Figures::of(&h.state().design);

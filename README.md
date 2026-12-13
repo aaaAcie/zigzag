@@ -276,7 +276,7 @@ Laid out like Illustrator, styled like a Mac app:
 - **Sewing row** in the Stitch panel: Start and End (click the outline; green and red markers you can drag), Trim and Stop after the object. Edit › Copy / Paste Stitch Settings carries one object's type and settings to others (each keeps its thread and start/end); Edit › Select Same Stitch Type; Object › Path › Reverse Direction sews a path from its other end.
 - **Test swatches** (Object › Test Swatches…): copies of the selection in a grid, one setting (spacing, length, pull compensation, satin width, fill angle) stepped from a value to another, each lettered with its value, to stitch out and compare on the real fabric.
 - **View › Density Map** tints where stitches pile up (yellow from 2.5 per mm², red at 4), and **View › Sewing Order** numbers the objects on the canvas.
-- **Machine** in the Document panel: choose the machine a design is for (Brother's 4×4, 5×7 and PR machines, the Skitch, Janome's 550E, Husqvarna Viking's Jade 35, Melco's Summit, ZSK's Sprint 8, any commercial machine that reads DST, or one of your own) and its hoops lead the Hoop menu, Export offers the file it reads first, and new documents start set up for it. What the machine asks of the stitches (a shortest stitch, its own locks) shows under the row. The gear beside it, and Machine Settings… in the menu, open Settings. A machine is a name for ordinary settings, saved into the design, so a file opens the same anywhere.
+- **Machine** in the Document panel: choose the machine a design is for (Brother's 4×4, 5×7 and PR machines, the Skitch, Janome's 550E, Husqvarna Viking's Jade 35, Melco's Summit, ZSK's Sprint 8, any commercial machine that reads DST, or one of your own) and its hoops lead the Hoop menu, Export offers the file it reads first, and new documents start set up for it. What the machine asks of the stitches (a shortest stitch, its own locks) shows under the row. The gear beside it, and Machine Settings… in the menu, open Settings. A machine is a name for ordinary settings, saved into the design, so a file opens the same anywhere. Built-in machine profiles start at a 0.3 mm minimum stitch length.
 - **Settings** (ZigZag › Settings…, ⌘, ; at the foot of Edit on Windows and Linux): what's set once for this computer. **Machines:** ZigZag's and yours; + makes one from the document's hoop, Duplicate copies one (ZigZag's own can't be changed, but a copy can); each has its name, hoops (and the one new documents start in), the file it reads, a shortest stitch for machines that drop short ones, and its lock stitches (back and forth, a triangle or none, with their length and number). With a shortest stitch, nothing in the plan or the file is shorter: fill rows closer together than that are sewn every second row and then the rows between (the same needle points, longer turns), other short stitches are merged into their neighbours, and locks are never shorter than it. **General:** units, light or dark, and whether stitches are drawn on the GPU. **Agent:** which agent the Agent panel runs, whether chats are kept, and the server other agents connect to (on or off, and its port; from the next launch). **Account:** signing in to zigzag.diy (see Account above).
 - **Advanced settings:** the Stitch and Document panels show every setting. Turn off Show advanced settings in Settings › General and they show the few most designs need, leaving the rest to the fabric; a setting that's been changed still shows, marked with a dot, and each panel says how many more there are.
 - **Narrow satin** in the Document panel: satins narrower than this (1 mm unless you say) get the too-narrow warning. Set it to what sews cleanly on your fabric.
@@ -286,6 +286,31 @@ Laid out like Illustrator, styled like a Mac app:
 - **Save** (Ctrl/⌘ S) writes settings into the SVG; **Export** PES/DST/EXP/JEF/VP3/PEC/PEN or a **worksheet** (HTML: picture, size, time, and every color stop with a picture of what it sews, its thread from the chosen chart, stitches, trims and time); **Print Worksheet** (⌘ P) opens it in the browser to print or save as a PDF, with speed and change/trim times set on the page and an optional client proof page; **Send to Skitch**.
 - **Measuring and units.** Measure (I) works like VectorCraft's: drag between two points to read the distance, angle, width and height. The ends snap to points, edges and the hoop (or to the grid when it's on), Shift keeps the line to 45°, and the reading stays until the next drag (Escape clears it). View › Units, or the unit menu in the status bar, shows sizes, positions, distances and the grid in millimeters, centimeters, inches, points or pixels (SVG pixels, 1/96 in, as files are read); it's remembered between launches. Any length field also takes a typed unit or a sum (`1/4 in`, `25.4mm`, `10+5`). The grid (⌘') follows the unit, inches in halves down to 1/32, and labels its major lines along the canvas's top and left edges from the hoop's center. Stitch settings (spacing, density, pull compensation) stay in millimeters.
 - **Picks up where you left off.** Quit (or crash) and reopen: the same files come back, every tab with any unsaved changes, the zoom and the selection, and the same tab in front. Changes are kept as you work (`session.json` and one recovery file per tab, `recovery.svg`, `recovery-2.svg`…, in ZigZag's settings folder (`~/Library/Application Support/ZigZag` on a Mac, `%APPDATA%\ZigZag` on Windows, `~/.config/zigzag` on Linux), each written whole or not at all), never written into your file until you save. Opening the app with a file (from the command line, or with Open With on Windows and Linux) opens it in a tab on top of the ones that come back, or brings its tab forward if it was open already. With ZigZag running already, the file opens in a tab of the window that's there, which comes to the front, rather than in a second window that would bring the same session back and write over the first one's (`instance.lock` and `instance.json` in the same folder say which window is running and where it takes files). For a second window on purpose (a development build next to the installed app, say), start it with `--new-window` or with `ZIGZAG_NEW_WINDOW=1` set; it keeps its session in the same folder, so the window that writes last decides what comes back. If the app went down while bringing a document back, the next launch keeps it aside as `recovery-crashed.svg` instead of trying again (and an unreadable one as `recovery-unreadable.svg`), and says so in the status bar. A job on the Skitch comes back too: the design last sent is kept (`sent.json`), the Skitch window reopens if it was open and reconnects, and once the machine reports that design its progress shows on it again (the machine keeps the design and where the needle is; Stop ends the job on both).
+
+### Export a Wilcom EMB
+
+Choose **EMB (Wilcom)** in the File menu's Export submenu or **EMB** in the Share panel's Export tab. The CLI uses the same export with `zigzag convert design.svg -o design.emb`. Wilcom builds the EMB objects from the current PES stitch plan. Keep the ZigZag SVG to edit the original vector shapes and stitch settings.
+
+#### Local Windows over SSH
+
+The Windows installation must be Wilcom e4.2H build 94-20045. On the ZigZag computer, install `olefile` and `pyembroidery` for the Python interpreter ZigZag uses. For automatic connections, enable automatic startup for Windows OpenSSH, authorize the client key on Windows, and verify and save the Windows host key in the client's SSH known hosts. Save `wilcom.json` in ZigZag's settings folder (`~/Library/Application Support/ZigZag` on macOS). With an identity configured, ZigZag opens a fresh connection for each Wilcom operation.
+
+```json
+{
+  "host": "windows-host",
+  "user": "windows-user",
+  "python": "/absolute/path/to/venv/bin/python",
+  "identity": "/absolute/path/to/private-ssh-key"
+}
+```
+
+`python` defaults to `python3`. If you use an existing authenticated SSH master connection, omit `identity` and set `socket` if the socket differs from `~/.ssh/zigzag-wilcom.sock`. For a shell-specific override, set both `WILCOM_SSH_HOST` and `WILCOM_SSH_USER`, with optional `WILCOM_PYTHON`, `WILCOM_SSH_IDENTITY` or `WILCOM_SSH_SOCKET`.
+
+For local EMB export, ZigZag applies a 0.3 mm floor to the outgoing stitch stream and keeps any higher document minimum. Wilcom saves a 0.3 mm machine preset. The bridge saves the EMB only after a fresh Wilcom process reopens it. It reads PEC to check needle positions and thread colors, and PES to check internal jumps, trims and color changes. The comparison aligns design origins, skips the approach before the first needle, and treats divisions of the same straight jump within the 0.1 mm rounding grid as one move. To convert an existing ZigZag PES exported with a minimum stitch length of at least 0.3 mm, run `python3 tools/wilcom-local-emb.py design.pes design.emb --host WINDOWS_IP --user WINDOWS_USER`.
+
+#### Wilcom Embroidery Web API
+
+When local Windows export is unconfigured, ZigZag uses the Wilcom Embroidery Web API. Set `WILCOM_APP_ID` and `WILCOM_APP_KEY` from an active API account in the environment that starts ZigZag. ZigZag uses `curl` over HTTPS to submit the current stitch plan at 100% scale. Wilcom saves the latest EMB version by default. For an older EmbroideryStudio installation, set `WILCOM_EMB_VERSION` to the version string in Wilcom's API documentation, such as `Wilcom All-in-One Designs e4.5 (*.EMB)`. [Developer portal](https://developer.wilcom.com/) · [Supported output versions](https://apiguide.wilcom.com/#output)
 
 ## Agents (MCP)
 
@@ -338,11 +363,32 @@ cotton cap, check it, and show me the preview."*
 
 ## CLI
 
+To trace editable color regions, use `zigzag trace image.png -o artwork.svg`.
+Add `--write-guides guides.json` to save an editable guide with a proposed
+axis when the image has enough evidence for one. Pass it back with
+`--guides guides.json` to override the automatic result. Coordinates are
+pixels in the decoded image (`image_size` in the JSON), measured from the top
+left. Each `mask_edits` entry has an `action` (`keep` or `cutout`) and a
+`polygon` of `[x, y]` points. `main_vein` is a list of control points for a
+line. `--mask-overlay mask.png` and `--direction-overlay direction.png`
+show the applied coverage and the directions measured from the source image.
+Use **Directional stitches** in the Trace Image window, or add `--directional`
+on the command line, to set fill angles from the measured texture, choose
+stitch types by region size and shape, and sew a clear central ridge as its
+own running stitch. The SVG keeps these objects and their stitch settings
+editable. For a command line trial of shorter stitches and color-aware travel,
+add `--optimize-routes`. It only accepts settings that preserve the checked
+foreground constraints. The result is a plan for review and sew-out.
+
 ```sh
 zigzag convert logo.svg -o logo.pes -o logo.jef -o preview.png -o sheet.html [--fabric thin-cap] [--hat]
 zigzag convert old.dst -o old.pes             # machine files convert too
 zigzag convert logo.png -o logo.pes           # PNG, JPEG, WebP… logos are traced first
 zigzag info logo.svg                     # stats + checks
+zigzag convert logo.svg --fill-graph-all -o logo.pes  # compare graph routing on all tatami fills, with fallback
+zigzag convert logo.svg --fill-graph-all --region-route -o logo.pes  # compare same-thread sewing orders and fill endpoints
+zigzag convert logo.svg --fill-graph-all --region-route --postman-python /path/to/python -o logo.pes  # also search fills with remaining cuts (Python with ortools)
+zigzag convert logo.svg --fill-graph-all --region-route --extra-running-mm 100 -o logo.pes  # try longer connections with one pass over existing stitches
 zigzag fabrics                           # list presets
 zigzag convert logo.svg -o logo.exp --machine melco-summit   # that machine's hoop and shortest stitch
 zigzag convert logo.svg -o logo.dst --min-stitch 0.4 --lock triangle:0.5:3

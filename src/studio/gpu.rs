@@ -153,16 +153,15 @@ void main() {
     // Feathered ends, one pixel wide, centered on the stitch's end.
     a *= smoothstep(-0.5 * u_px, 0.5 * u_px, v_s) * smoothstep(-0.5 * u_px, 0.5 * u_px, v_len - v_s);
     vec3 c = u_color.rgb;
-    // The painter's thread: a darker line at full width, the color at
-    // 72% of it, and a lighter line 22% wide (at least 0.8 pt), offset
-    // toward the light, over the middle 70% of the stitch.
-    float edge = smoothstep(0.72 - u_aa, 0.72 + u_aa, t);
-    c = mix(c, c * 0.5, edge * u_shade);
-    float hw = max(0.22, 0.4 / u_half);
+    // The painter's thread: soft warm rim, rich body, and silky highlight
+    // offset toward the light over the middle of the stitch.
+    float edge = smoothstep(0.76 - u_aa, 0.76 + u_aa, t);
+    c = mix(c, c * 0.74, edge * u_shade);
+    float hw = max(0.24, 0.45 / u_half);
     float hi = 1.0 - smoothstep(hw - u_aa, hw + u_aa, abs(v_t - v_hi));
     float along = v_s / max(v_len, 1e-3);
-    hi *= smoothstep(0.15 - u_px / v_len, 0.15, along) * (1.0 - smoothstep(0.85, 0.85 + u_px / v_len, along));
-    c = mix(c, mix(u_color.rgb, vec3(1.0), 0.45), hi * u_shade * (1.0 - edge));
+    hi *= smoothstep(0.12 - u_px / v_len, 0.12, along) * (1.0 - smoothstep(0.88, 0.88 + u_px / v_len, along));
+    c = mix(c, mix(u_color.rgb, vec3(1.0), 0.54), hi * u_shade * (1.0 - edge));
     f_color = vec4(c * a, a);
 }
 "#;

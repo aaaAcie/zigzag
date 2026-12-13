@@ -84,7 +84,7 @@ pub(crate) const GOOD: Color32 = Color32::from_rgb(52, 168, 83);
 fn primary(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let accent = pal_ui(ui).accent;
     ui.add(
-        egui::Button::new(RichText::new(text).color(Color32::WHITE))
+        egui::Button::new(RichText::new(crate::locale::tr(text).into_owned()).color(Color32::WHITE))
             .fill(accent)
             .min_size(Vec2::new(0.0, 26.0)),
     )
@@ -181,7 +181,7 @@ fn numbered<S: AsRef<str>>(ui: &mut egui::Ui, items: &[S]) {
                         .color(p.secondary),
                 ),
             );
-            ui.add(egui::Label::new(RichText::new(t.as_ref()).size(12.5).color(p.text)).wrap());
+            ui.add(egui::Label::new(RichText::new(crate::locale::tr(t.as_ref()).into_owned()).size(12.5).color(p.text)).wrap());
         });
     }
 }
@@ -205,7 +205,7 @@ fn card(ui: &mut egui::Ui, tint: Option<Color32>, add: impl FnOnce(&mut egui::Ui
 }
 
 fn title(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).size(14.0).strong());
+    ui.label(RichText::new(crate::locale::tr(text).into_owned()).size(14.0).strong());
 }
 
 /// "3, 9 and 12".
@@ -390,7 +390,7 @@ impl Studio {
         let s = self.machine.snapshot();
         let mut open = true;
         let screen = ctx.content_rect();
-        egui::Window::new("Skitch")
+        egui::Window::new(crate::locale::tr("Skitch").into_owned())
             .id(egui::Id::unique("skitch-window"))
             .title_frame(crate::theme::title_frame(ctx))
             .open(&mut open)
@@ -471,7 +471,7 @@ impl Studio {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if icon_button(ui, Icon::Minus, "Minimize", false, 24.0)
-                    .on_hover_text("Minimize: it carries on, and the status bar shows how it's doing")
+                    .on_hover_text(crate::locale::tr("最小化窗口，刺绣任务会继续运行；可在状态栏查看进度").into_owned())
                     .clicked()
                 {
                     self.machine.open = false;
@@ -482,16 +482,16 @@ impl Studio {
                 egui::Popup::menu(&more).show(|ui| {
                     ui.set_min_width(220.0);
                     if s.link == Link::Connected {
-                        if ui.button("Disconnect").clicked() {
+                        if ui.button(crate::locale::tr("断开连接").into_owned()).clicked() {
                             self.machine.ask(Cmd::Disconnect, ui.ctx());
                         }
-                    } else if s.link != Link::Searching && ui.button("Connect").clicked() {
+                    } else if s.link != Link::Searching && ui.button(crate::locale::tr("连接").into_owned()).clicked() {
                         self.machine.connect(false, ui.ctx());
                     }
                     if ui
-                        .button("Connect to a Simulated Machine")
+                        .button(crate::locale::tr("Connect to a Simulated Machine").into_owned())
                         .on_hover_text(
-                            "Try it without a Skitch: the simulated one does each step on the machine by itself",
+                            crate::locale::tr("Try it without a Skitch: the simulated one does each step on the machine by itself").into_owned(),
                         )
                         .clicked()
                     {
@@ -500,27 +500,27 @@ impl Studio {
                     ui.separator();
                     ui.add(egui::Checkbox::new(
                         &mut self.machine.follow,
-                        "Show progress on the canvas",
+                        crate::locale::tr("Show progress on the canvas").into_owned(),
                     ));
                     ui.add(egui::Checkbox::new(
                         &mut self.machine.trace_first,
-                        "Trial run after sending",
+                        crate::locale::tr("Trial run after sending").into_owned(),
                     ));
                     ui.add(egui::Checkbox::new(
                         &mut self.machine.auto_show,
-                        "Show this when the machine needs you",
+                        crate::locale::tr("Show this when the machine needs you").into_owned(),
                     ));
                     if ours && s.link == Link::Connected {
                         ui.separator();
-                        if ui.button("Send Again").clicked() {
+                        if ui.button(crate::locale::tr("重新发送").into_owned()).clicked() {
                             let ctx = ui.ctx().clone();
                             self.send_design(&ctx);
                         }
                     }
                     ui.separator();
                     if ui
-                        .button("Skitch How-To Videos")
-                        .on_hover_text("Brother's videos: threading, the bobbin, the frame, a thread break, tension, cleaning")
+                        .button(crate::locale::tr("Skitch How-To Videos").into_owned())
+                        .on_hover_text(crate::locale::tr("Brother 教学视频：穿线、梭芯、绣框、断线处理、张力调节和清洁保养").into_owned())
                         .clicked()
                     {
                         open_url(HOW_TO);
@@ -820,8 +820,8 @@ impl Studio {
                     connect = primary(ui, "Try Again").clicked();
                     if cfg!(target_os = "macos")
                         && ui
-                            .button("Bluetooth Permission")
-                            .on_hover_text("Check ZigZag is allowed to use Bluetooth")
+                            .button(crate::locale::tr("Bluetooth Permission").into_owned())
+                            .on_hover_text(crate::locale::tr("请确认已允许 ZigZag 使用蓝牙").into_owned())
                             .clicked()
                     {
                         open_bluetooth_settings();
@@ -848,8 +848,8 @@ impl Studio {
                     connect = primary(ui, "Try Again").clicked();
                     if cfg!(target_os = "macos")
                         && ui
-                            .button("Bluetooth Permission")
-                            .on_hover_text("Check ZigZag is allowed to use Bluetooth")
+                            .button(crate::locale::tr("Bluetooth Permission").into_owned())
+                            .on_hover_text(crate::locale::tr("请确认已允许 ZigZag 使用蓝牙").into_owned())
                             .clicked()
                     {
                         open_bluetooth_settings();
@@ -862,7 +862,7 @@ impl Studio {
                 ui.horizontal(|ui| {
                     connect = primary(ui, "Try Again").clicked();
                     if !ble {
-                        sim = ui.button("Use a Simulated Machine").clicked();
+                        sim = ui.button(crate::locale::tr("使用模拟绣花机").into_owned()).clicked();
                     }
                 });
             }),
@@ -883,7 +883,7 @@ impl Studio {
                 ui.horizontal(|ui| {
                     connect = primary(ui, "Connect").clicked();
                     if !ble {
-                        sim = ui.button("Use a Simulated Machine").clicked();
+                        sim = ui.button(crate::locale::tr("使用模拟绣花机").into_owned()).clicked();
                     }
                 });
             }),
@@ -977,9 +977,9 @@ impl Studio {
                 );
             });
             row(ui, "Trial run", &mut |ui| {
-                ui.checkbox(&mut self.machine.trace_first, "Trace the outline first")
+                ui.checkbox(&mut self.machine.trace_first, crate::locale::tr("先绣轮廓线").into_owned())
                     .on_hover_text(
-                        "After sending, the needle goes around the design's outline without sewing, so you can check where it lands",
+                        crate::locale::tr("After sending, the needle goes around the design's outline without sewing, so you can check where it lands").into_owned(),
                     );
             });
             ui.add_space(space::XS);
@@ -987,7 +987,7 @@ impl Studio {
                 send = ui
                     .add_sized(
                         [ui.available_width(), 30.0],
-                        egui::Button::new(RichText::new("Send Design").color(Color32::WHITE))
+                        egui::Button::new(RichText::new(crate::locale::tr("Send Design").into_owned()).color(Color32::WHITE))
                             .fill(p.accent),
                     )
                     .clicked();
@@ -1142,13 +1142,13 @@ impl Studio {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::XS + 2.0;
             if transport(ui, Icon::Play, start_label, can_start, can_start)
-                .on_hover_text("Readies the machine: then press Start on it")
+                .on_hover_text(crate::locale::tr("准备好绣花机，然后按下机器上的开始按钮").into_owned())
                 .clicked()
             {
                 ask = Some(Cmd::Sew);
             }
             transport(ui, Icon::Pause, "Pause", false, false).on_hover_text(
-                "Pause with the Start/Stop button on the Skitch: it can't be paused over Bluetooth.",
+                crate::locale::tr("Pause with the Start/Stop button on the Skitch: it can't be paused over Bluetooth.").into_owned(),
             );
             let stop_btn = transport(ui, Icon::Stop, "Stop", can_stop, false).on_hover_text(
                 if can_stop {
@@ -1161,12 +1161,12 @@ impl Studio {
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| {
                     ui.set_min_width(220.0);
-                    ui.label(RichText::new("End this job?").strong());
+                    ui.label(RichText::new("要结束此刺绣任务吗？").strong());
                     caption(
                         ui,
                         "The design comes off the machine. Send it again to start over.",
                     );
-                    if ui.button("End Job").clicked() {
+                    if ui.button(crate::locale::tr("结束任务").into_owned()).clicked() {
                         stop = true;
                         ui.close();
                     }
@@ -1214,8 +1214,8 @@ impl Studio {
                 }
                 if let Some(b) = sent.pen.block_at(at as usize)
                     && ui
-                        .small_button("Thread Start")
-                        .on_hover_text("Back to where this thread began")
+                        .small_button("绣线起点")
+                        .on_hover_text(crate::locale::tr("回到此绣线的起始位置").into_owned())
                         .clicked()
                 {
                     ask = Some(Cmd::SetStitch(sent.pen.blocks[b].start as u16));
@@ -1374,11 +1374,11 @@ impl Studio {
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.machine.settings_label)
-                            .hint_text("What you changed in Artspira")
+                            .hint_text(crate::locale::tr("What you changed in Artspira").into_owned())
                             .desired_width(ui.available_width() - 70.0),
                     );
                     read = ui
-                        .add_enabled(s.doing.is_none(), egui::Button::new("Read"))
+                        .add_enabled(s.doing.is_none(), egui::Button::new(crate::locale::tr("Read").into_owned()))
                         .clicked();
                 });
                 if read {
@@ -1799,61 +1799,61 @@ mod tests {
         if cfg!(feature = "ble") {
             // (With Bluetooth built in the window offers no simulator; it
             // connects to the one set up here.)
-            assert!(h.query_by_label("Use a Simulated Machine").is_none());
+            assert!(h.query_by_label(crate::locale::tr("Use a Simulated Machine").as_ref()).is_none());
             let ctx = h.ctx.clone();
             h.state_mut().machine.connect(true, &ctx);
         } else {
-            h.get_by_label("Use a Simulated Machine").click();
+            h.get_by_label(crate::locale::tr("Use a Simulated Machine").as_ref()).click();
         }
         until(&mut h, "connected", |s| s.link == Link::Connected);
         // A machine just turned on wants homing first.
         until(&mut h, "homing", status(Status::Initial));
-        assert!(h.query_by_label("Home the machine").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Home the machine").as_ref()).is_some());
         until(&mut h, "homed", status(Status::Idle));
         // What to have ready, before sending.
-        assert!(h.query_by_label("Threads to have ready").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Threads to have ready").as_ref()).is_some());
         // The checklist for a first stitch-out is open until it's closed,
         // and then stays closed (it's kept with the settings).
         assert!(h.state().prefs.fold_open("before-you-sew", true));
-        assert!(h.query_by_label("Bobbin wound and in").is_some());
-        h.get_by_label("Before you sew").click();
+        assert!(h.query_by_label(crate::locale::tr("Bobbin wound and in").as_ref()).is_some());
+        h.get_by_label(crate::locale::tr("Before you sew").as_ref()).click();
         h.run_steps(8);
-        assert!(h.query_by_label("Bobbin wound and in").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Bobbin wound and in").as_ref()).is_none());
         assert!(!h.state().prefs.fold_open("before-you-sew", true));
-        assert!(h.query_by_label("Before you sew").is_some());
-        h.get_by_label("Send Design").click();
+        assert!(h.query_by_label(crate::locale::tr("Before you sew").as_ref()).is_some());
+        h.get_by_label(crate::locale::tr("Send Design").as_ref()).click();
         // Sent, then the outline traced (after Accept on the machine).
         until(&mut h, "sent", |s| s.uuid.is_some() && s.upload.is_none());
         until(&mut h, "traced", status(Status::MaskTraceComplete));
         // Which thread to put on first.
-        assert!(h.query_by_label("Put on the first thread").is_some());
-        assert!(h.query_all_by_label("Brother Ultramarine (406)").count() > 0);
-        h.get_by_label("Start").click();
+        assert!(h.query_by_label(crate::locale::tr("Put on the first thread").as_ref()).is_some());
+        assert!(h.query_all_by_label(crate::locale::tr("Brother Ultramarine (406)").as_ref()).count() > 0);
+        h.get_by_label(crate::locale::tr("Start").as_ref()).click();
         until(&mut h, "start on the machine", status(Status::ReadyToSew));
-        assert!(h.query_by_label("Press Start on the machine").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Press Start on the machine").as_ref()).is_some());
         until(&mut h, "sewing", status(Status::Sewing));
         // Pause is the machine's own button.
-        assert!(h.query_by_label("Pause").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Pause").as_ref()).is_some());
         // The thread change: which one to put on.
         until(
             &mut h,
             "thread change",
             status(Status::WaitingForColorChange),
         );
-        assert!(h.query_by_label("Change the thread").is_some());
-        assert!(h.query_by_label("Thread 2 of 4").is_some());
-        assert!(h.query_all_by_label("Brother Pumpkin (126)").count() > 0);
+        assert!(h.query_by_label(crate::locale::tr("Change the thread").as_ref()).is_some());
+        assert!(h.query_by_label(crate::locale::tr("Thread 2 of 4").as_ref()).is_some());
+        assert!(h.query_all_by_label(crate::locale::tr("Brother Pumpkin (126)").as_ref()).count() > 0);
         // The canvas shows what's sewn: the first thread, all of it.
         let (sent, sewn) = h.state().sewing_view().expect("following the machine");
         let first: usize = sent.design.blocks[0].runs.iter().map(|r| r.pts.len()).sum();
         assert!(sewn >= first - 2 && sewn <= first, "{sewn} vs {first}");
         assert!(
-            h.query_by_label("Skitch status").is_some(),
+            h.query_by_label(crate::locale::tr("Skitch status").as_ref()).is_some(),
             "the status bar chip"
         );
-        assert!(h.query_by_label("Stitch timeline").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Stitch timeline").as_ref()).is_some());
         until(&mut h, "finished", status(Status::Complete));
-        assert!(h.query_by_label("Finished").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Finished").as_ref()).is_some());
         assert_eq!(
             h.state().sewing_view().map(|v| v.1),
             Some(
@@ -1890,10 +1890,10 @@ mod tests {
         });
         sim.fail(0x60);
         until(&mut h, "rolled back", |s| s.rolled_back == Some((0x60, 6)));
-        assert!(h.query_by_label("Upper thread").is_some());
-        assert!(h.query_by_label("Rethread the top thread.").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Upper thread").as_ref()).is_some());
+        assert!(h.query_by_label(crate::locale::tr("Rethread the top thread.").as_ref()).is_some());
         assert!(
-            h.query_by_label("Moved back 6 stitches (upper thread).")
+            h.query_by_label(crate::locale::tr("Moved back 6 stitches (upper thread).").as_ref())
                 .is_some()
         );
         // The needle went back six.
@@ -1907,7 +1907,7 @@ mod tests {
         assert_eq!(at, sim.stitch());
         // Fixed on the machine: sew on.
         // Dragging along the timeline moves the needle.
-        let bar = h.get_by_label("Stitch timeline").rect();
+        let bar = h.get_by_label(crate::locale::tr("Stitch timeline").as_ref()).rect();
         let to = bar.left() + bar.width() * 0.05;
         let at = egui::pos2(to, bar.center().y);
         h.hover_at(at);
@@ -1918,7 +1918,7 @@ mod tests {
         h.run_steps(3);
         until(&mut h, "needle moved", |_| sim.stitch() < 200);
         sim.clear_error();
-        h.get_by_label("Resume").click();
+        h.get_by_label(crate::locale::tr("Resume").as_ref()).click();
         until(&mut h, "sewing again", status(Status::Sewing));
     }
 
@@ -1943,7 +1943,7 @@ mod tests {
             s.status == Some(Status::Sewing) && s.progress.is_some_and(|p| p.current_stitch > 60)
         });
         // Nothing to move the needle with while it sews.
-        assert!(h.query_by_label("Back 10 stitches").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Back 10 stitches").as_ref()).is_none());
         // Start/Stop on the machine: a Skitch says it's ready to sew, not
         // paused, part-way through the design.
         sim.press_start_stop();
@@ -1952,11 +1952,11 @@ mod tests {
             s.status == Some(Status::ReadyToSew)
                 && s.progress.is_some_and(|p| p.current_stitch as usize == at)
         });
-        assert!(h.query_by_label("Press Start on the machine").is_some());
-        h.get_by_label("Back 10 stitches").click();
+        assert!(h.query_by_label(crate::locale::tr("Press Start on the machine").as_ref()).is_some());
+        h.get_by_label(crate::locale::tr("Back 10 stitches").as_ref()).click();
         until(&mut h, "needle back ten", |_| sim.stitch() == at - 10);
         // The bar moves it too.
-        let bar = h.get_by_label("Stitch timeline").rect();
+        let bar = h.get_by_label(crate::locale::tr("Stitch timeline").as_ref()).rect();
         let to = egui::pos2(bar.left() + bar.width() * 0.01, bar.center().y);
         h.hover_at(to);
         h.run_steps(1);
@@ -1977,13 +1977,13 @@ mod tests {
         h.state().machine.shared.lock().unwrap().link = Link::NotPaired;
         h.run_steps(2);
         assert!(
-            h.query_by_label("Pair the Skitch with this computer")
+            h.query_by_label(crate::locale::tr("Pair the Skitch with this computer").as_ref())
                 .is_some()
         );
-        assert!(h.query_by_label("Try Again").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Try Again").as_ref()).is_some());
         h.state().machine.shared.lock().unwrap().link = Link::NotFound;
         h.run_steps(2);
-        assert!(h.query_by_label("No Skitch found").is_some());
+        assert!(h.query_by_label(crate::locale::tr("No Skitch found").as_ref()).is_some());
     }
 
     #[test]
@@ -2021,7 +2021,7 @@ mod tests {
             ..fast()
         });
         // The machine's icon is always in the status bar; it opens the window.
-        h.get_by_label("Skitch status").click();
+        h.get_by_label(crate::locale::tr("Skitch status").as_ref()).click();
         h.run_steps(2);
         assert!(h.state().machine.open);
         let ctx = h.ctx.clone();
@@ -2031,11 +2031,11 @@ mod tests {
         });
         h.state_mut().send_design(&ctx);
         until(&mut h, "traced", status(Status::MaskTraceComplete));
-        h.get_by_label("Start").click();
+        h.get_by_label(crate::locale::tr("Start").as_ref()).click();
         until(&mut h, "sewing", status(Status::Sewing));
         // Minimize: the canvas is the design again, to work on.
         assert!(h.state().sewing_view().is_some());
-        h.get_by_label("Minimize").click();
+        h.get_by_label(crate::locale::tr("Minimize").as_ref()).click();
         h.run_steps(2);
         assert!(!h.state().machine.open);
         assert!(h.state().sewing_view().is_none());
@@ -2047,7 +2047,7 @@ mod tests {
         );
         h.run_steps(2);
         assert!(h.state().machine.open, "shown again for the thread change");
-        assert!(h.query_by_label("Change the thread").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Change the thread").as_ref()).is_some());
     }
 
     #[test]
@@ -2119,6 +2119,6 @@ mod tests {
             vec![2]
         );
         // In the window, under the machine's details.
-        assert!(h.query_by_label("Settings bytes").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Settings bytes").as_ref()).is_some());
     }
 }

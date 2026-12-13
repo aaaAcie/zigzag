@@ -8,6 +8,7 @@ pub mod bezier;
 pub mod boolean;
 pub mod checks;
 pub mod design;
+pub mod digitizing;
 pub mod document;
 pub mod formats;
 pub mod geom;
@@ -18,6 +19,7 @@ pub mod route;
 pub mod stitch;
 pub mod svg;
 pub mod trace;
+pub mod wilcom;
 
 use anyhow::Result;
 use std::path::Path;

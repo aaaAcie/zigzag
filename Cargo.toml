@@ -51,6 +51,7 @@ roxmltree = { version = "0.21", default-features = false }
 resvg = { version = "0.50", default-features = false }
 serde_json = "1.0.154"
 base64 = "0.23.1"
+tempfile = "3"
 
 # Image Trace (PNG/JPEG/WebP/GIF logos → vector shapes), vendored from
 # VectorCraft. See vendor/README.md.

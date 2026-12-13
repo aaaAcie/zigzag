@@ -249,10 +249,39 @@ pub fn semibold(size: f32) -> FontId {
     }
 }
 
+/// A system CJK fallback font so Chinese UI labels render instead of tofu.
+fn cjk_font() -> Option<(String, Vec<u8>, u32)> {
+    #[cfg(target_os = "macos")]
+    let candidates: &[(&str, u32)] = &[
+        ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
+        ("/System/Library/Fonts/STHeiti Medium.ttc", 0),
+        ("/System/Library/Fonts/STHeiti Light.ttc", 0),
+        ("/System/Library/Fonts/PingFang.ttc", 0),
+    ];
+    #[cfg(target_os = "windows")]
+    let candidates: &[(&str, u32)] = &[
+        ("C:\\Windows\\Fonts\\msyh.ttc", 0),
+        ("C:\\Windows\\Fonts\\simhei.ttf", 0),
+    ];
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let candidates: &[(&str, u32)] = &[
+        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 2),
+        ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 2),
+        ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", 0),
+    ];
+    for &(path, index) in candidates {
+        if let Ok(bytes) = std::fs::read(path) {
+            return Some(("system-cjk".into(), bytes, index));
+        }
+    }
+    None
+}
+
 /// Fonts and both appearances; the system setting picks between them.
 pub fn install(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let mut heavy = false;
+    let mut cjk_insert_at = 0usize;
     if let Some((name, bytes, index)) = system_font() {
         let mut data = FontData::from_owned(bytes);
         data.index = index;
@@ -268,6 +297,25 @@ pub fn install(ctx: &egui::Context) {
             .entry(FontFamily::Proportional)
             .or_default()
             .insert(0, name);
+        cjk_insert_at = 1;
+    }
+    if let Some((cjk_name, bytes, index)) = cjk_font() {
+        let mut data = FontData::from_owned(bytes);
+        data.index = index;
+        // Align CJK glyphs with the visual center of buttons and mixed Latin labels.
+        data.tweak.scale = 0.94;
+        data.tweak.y_offset_factor = 0.20;
+        fonts.font_data.insert(cjk_name.clone(), Arc::new(data));
+        fonts
+            .families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .insert(cjk_insert_at, cjk_name.clone());
+        fonts
+            .families
+            .entry(FontFamily::Monospace)
+            .or_default()
+            .push(cjk_name);
     }
     let mut family = fonts
         .families
@@ -379,8 +427,10 @@ pub fn section_break(ui: &mut egui::Ui) {
 /// Secondary-colored small caption (section titles, units, hints).
 pub fn caption(ui: &mut egui::Ui, text: impl Into<String>) -> Response {
     let p = pal_ui(ui);
+    let text = text.into();
+    let text = crate::locale::tr(&text);
     ui.label(
-        egui::RichText::new(text.into())
+        egui::RichText::new(text.as_ref())
             .size(11.0)
             .color(p.secondary),
     )
@@ -519,20 +569,21 @@ impl Form<'_> {
     /// Returns the label's id so controls can be `labelled_by` it.
     pub fn row<R>(&mut self, label: &str, add: impl FnOnce(&mut egui::Ui, egui::Id) -> R) -> R {
         let p = pal_ui(self.ui);
+        let shown_label = crate::locale::tr(label);
         let marked = std::mem::take(&mut self.mark);
         let put_label = |ui: &mut egui::Ui| {
             ui.allocate_ui_with_layout(
                 Vec2::new(LABEL_W, 22.0),
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
-                    let l = ui.label(egui::RichText::new(label).color(p.secondary));
+                    let l = ui.label(egui::RichText::new(shown_label.as_ref()).color(p.secondary));
                     if marked {
                         // (A dot before the label: an advanced setting,
                         // changed.)
                         let (dot, _) = ui.allocate_exact_size(Vec2::splat(6.0), Sense::hover());
                         ui.painter().circle_filled(dot.center(), 2.5, p.accent);
                         l.on_hover_text(
-                            "An advanced setting, shown because it's been changed. Reset to Defaults puts it back.",
+                            crate::locale::tr("An advanced setting, shown because it's been changed. Reset to Defaults puts it back.").into_owned(),
                         )
                     } else {
                         l
@@ -571,7 +622,7 @@ impl Form<'_> {
 
     /// A full-width row without a label (notes, checkbox groups).
     pub fn wide(&mut self, add: impl FnOnce(&mut egui::Ui)) {
-        self.ui.label("");
+        self.ui.label(crate::locale::tr("").into_owned());
         match self.wrap_at {
             Some(right) => {
                 let key = self.cell_key(egui::Id::unique(("wide", self.last_label)));
@@ -710,9 +761,10 @@ pub fn icon_button(
     selected: bool,
     size: f32,
 ) -> Response {
+    let label = crate::locale::tr(label);
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     resp.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label.as_ref())
     });
     let p = pal_ui(ui);
     let enabled = ui.is_enabled();
@@ -740,7 +792,7 @@ pub fn icon_button(
         p.secondary
     };
     icons::paint(ui.painter(), rect.shrink(size * 0.22), icon, c);
-    resp.on_hover_text(label)
+    resp.on_hover_text(label.as_ref())
 }
 
 /// Mac segmented control. Returns true when the value changed.
@@ -752,9 +804,11 @@ pub fn segmented<T: PartialEq + Copy>(
 ) -> bool {
     let p = pal_ui(ui);
     let font = FontId::proportional(12.0);
+    let labels: Vec<_> = options.iter().map(|(_, l)| crate::locale::tr(l)).collect();
     let widths: Vec<f32> = options
         .iter()
-        .map(|(_, l)| {
+        .zip(&labels)
+        .map(|((_, _), l)| {
             ui.painter()
                 .layout_no_wrap(l.to_string(), font.clone(), p.text)
                 .size()
@@ -772,14 +826,14 @@ pub fn segmented<T: PartialEq + Copy>(
     ui.painter().rect_filled(rect, 7.0, track);
     let mut x = rect.left() + 2.0;
     let mut changed = false;
-    for (k, ((v, label), w)) in options.iter().zip(&widths).enumerate() {
+    for (k, (((v, _), label), w)) in options.iter().zip(&labels).zip(&widths).enumerate() {
         let r = Rect::from_min_size(
             Pos2::new(x, rect.top() + 2.0),
             Vec2::new(*w, rect.height() - 4.0),
         );
         let resp = ui.interact(r, ui.make_persistent_id((id, k)), Sense::click());
         let on = *value == *v;
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, *label));
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, label.as_ref()));
         if on {
             let sel = if p.dark {
                 Color32::from_rgb(99, 99, 102)
@@ -801,7 +855,7 @@ pub fn segmented<T: PartialEq + Copy>(
         ui.painter().text(
             r.center(),
             egui::Align2::CENTER_CENTER,
-            *label,
+            label.as_ref(),
             font.clone(),
             p.text,
         );
@@ -820,9 +874,10 @@ pub fn segmented<T: PartialEq + Copy>(
 /// and draws what's under it when it's open.
 pub fn fold_header(ui: &mut egui::Ui, title: &str, open: bool) -> Response {
     let p = pal_ui(ui);
+    let title = crate::locale::tr(title);
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, title));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, title.as_ref()));
     let ink = if resp.hovered() { p.text } else { p.secondary };
     let chevron = Rect::from_center_size(
         Pos2::new(rect.left() + 5.0, rect.center().y),
@@ -841,7 +896,7 @@ pub fn fold_header(ui: &mut egui::Ui, title: &str, open: bool) -> Response {
     ui.painter().text(
         Pos2::new(rect.left() + 16.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        title,
+        title.as_ref(),
         FontId::proportional(12.5),
         p.text,
     );

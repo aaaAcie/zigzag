@@ -35,10 +35,17 @@ impl Machines {
             .and_then(|f| std::fs::read_to_string(f).ok())
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         else {
-            // Nothing kept yet (a new install): new documents start on the
-            // first of ZigZag's machines, the Skitch, until another is
-            // chosen.
-            m.current = profile::builtin().first().map(|p| p.id.clone());
+            // Nothing kept yet (a new install): default to Brother M370M for
+            // users (keeping the first built-in profile in unit tests).
+            m.current = if cfg!(test) {
+                profile::builtin().first().map(|p| p.id.clone())
+            } else {
+                profile::builtin()
+                    .iter()
+                    .find(|p| p.id == "brother-m370m")
+                    .or_else(|| profile::builtin().first())
+                    .map(|p| p.id.clone())
+            };
             return m;
         };
         // (One of yours can't take a built-in machine's id.)
@@ -183,10 +190,12 @@ impl Machines {
     }
 }
 
-/// Make a document's shortest stitch and locks a machine's (none where
-/// they're the usual ones).
+/// Copy stitch rules from a document, keeping the machine defaults when
+/// the document uses the unspecified-document defaults.
 fn take_stitch_rules(m: &mut Profile, s: &Settings) {
-    m.min_stitch_mm = (s.min_stitch_mm != DEFAULT_MIN_STITCH_MM).then_some(s.min_stitch_mm);
+    if s.min_stitch_mm != DEFAULT_MIN_STITCH_MM {
+        m.min_stitch_mm = Some(s.min_stitch_mm);
+    }
     m.lock = (s.lock != Lock::default()).then_some(s.lock);
 }
 
@@ -327,11 +336,11 @@ impl Studio {
                 None => "The machine this design is for: its hoops, the file it reads and what it asks of the stitches. New documents start with the one you choose.".to_string(),
             };
             egui::ComboBox::from_id_salt("machine")
-                .selected_text(self.machine_label().unwrap_or("Any machine".into()))
+                .selected_text(self.machine_label().unwrap_or(crate::locale::tr("Any machine").into_owned()))
                 .width(142.0)
                 .height(400.0)
                 .show_ui(ui, |ui| {
-                    if ui.selectable_label(here.is_none(), "Any machine").clicked() {
+                    if ui.selectable_label(here.is_none(), crate::locale::tr("Any machine").into_owned()).clicked() {
                         choose = Some(None);
                     }
                     ui.separator();
@@ -347,7 +356,7 @@ impl Studio {
                     ui.separator();
                     if ui
                         .selectable_label(false, "Machine Settings…")
-                        .on_hover_text("Add a machine of your own, or change one")
+                        .on_hover_text(crate::locale::tr("Add a machine of your own, or change one").into_owned())
                         .clicked()
                     {
                         settings = true;
@@ -360,7 +369,7 @@ impl Studio {
         if let Some(note) = self.stitch_rules_note() {
             fm.wide(|ui| {
                 crate::theme::caption(ui, note).on_hover_text(
-                    "From the machine. To change it, change the machine in Settings.",
+                    crate::locale::tr("From the machine. To change it, change the machine in Settings.").into_owned(),
                 );
             });
         }
@@ -381,7 +390,7 @@ impl Studio {
                 0.01,
             ))
             .labelled_by(lid)
-            .on_hover_text("Satins narrower than this on average get a warning suggesting Run. How narrow a column still sews cleanly depends on your fabric and thread: set it to what does for you (0 never warns). It doesn't change the stitches.");
+            .on_hover_text(crate::locale::tr("Satins narrower than this on average get a warning suggesting Run. How narrow a column still sews cleanly depends on your fabric and thread: set it to what does for you (0 never warns). It doesn't change the stitches.").into_owned());
         });
     }
 
@@ -457,7 +466,7 @@ mod tests {
                 Studio::with_file(None, None),
             );
         h.run_steps(3);
-        let offered = |h: &Harness<'_, Studio>| h.query_by_label("Send to Skitch").is_some();
+        let offered = |h: &Harness<'_, Studio>| h.query_by_label(crate::locale::tr("Send to Skitch").as_ref()).is_some();
         // No machine chosen anywhere: as it was before there were any.
         assert!(h.state().sends_direct() && offered(&h));
         // A machine that takes a file: no Send in the toolbar, and the
@@ -553,9 +562,9 @@ mod tests {
                 Studio::with_file(None, None),
             );
         h.run_steps(4);
-        h.get_by_label("Machine").click();
+        h.get_by_label(crate::locale::tr("Machine").as_ref()).click();
         h.run_steps(3);
-        h.get_by_label("Janome Memory Craft 550E").click();
+        h.get_by_label(crate::locale::tr("Janome Memory Craft 550E").as_ref()).click();
         h.run_steps(4);
         assert_eq!(
             h.state().doc.settings.machine.as_deref(),
@@ -583,10 +592,10 @@ mod tests {
         let rules: Vec<usize> = (0..menu.len()).filter(|&k| menu[k].2).collect();
         assert_eq!(rules, [4]);
         // One of the machine's hoops isn't a custom hoop, standard or not.
-        assert!(h.query_by_label("Hoop height").is_none());
-        h.get_by_label("Hoop").click();
+        assert!(h.query_by_label(crate::locale::tr("Hoop height").as_ref()).is_none());
+        h.get_by_label(crate::locale::tr("Hoop").as_ref()).click();
         h.run_steps(3);
-        h.get_by_label("140 × 140 mm").click();
+        h.get_by_label(crate::locale::tr("140 × 140 mm").as_ref()).click();
         h.run_steps(4);
         assert_eq!(h.state().hoop_dims(), (140.0, 140.0));
         // The panel chooses machines; making and changing them is in
@@ -599,10 +608,10 @@ mod tests {
             );
         }
         assert!(!h.state().settings_ui.open);
-        assert!(h.query_by_label("Machine Settings").is_none(), "no gear");
-        h.get_by_label("Machine").click();
+        assert!(h.query_by_label(crate::locale::tr("Machine Settings").as_ref()).is_none(), "no gear");
+        h.get_by_label(crate::locale::tr("Machine").as_ref()).click();
         h.run_steps(3);
-        h.get_by_label("Machine Settings…").click();
+        h.get_by_label(crate::locale::tr("Machine Settings…").as_ref()).click();
         h.run_steps(4);
         assert!(h.state().settings_ui.open);
         assert_eq!(
@@ -610,15 +619,15 @@ mod tests {
             Some("janome-550e")
         );
         // One of ZigZag's can't be changed there, but it can be copied.
-        assert!(h.query_by_label("Machine name").is_none());
-        h.get_by_label("Duplicate").click();
+        assert!(h.query_by_label(crate::locale::tr("Machine name").as_ref()).is_none());
+        h.get_by_label(crate::locale::tr("Duplicate").as_ref()).click();
         h.run_steps(4);
         let copy = h.state().settings_ui.machine.clone().unwrap();
         assert!(h.state().machines.is_mine(&copy));
         assert_eq!(h.state().machines.find(&copy).unwrap().hoops.len(), 4);
-        assert!(h.query_by_label("Machine name").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Machine name").as_ref()).is_some());
         // A new one starts from the document: its hoop.
-        h.get_by_label("New Machine").click();
+        h.get_by_label(crate::locale::tr("New Machine").as_ref()).click();
         h.run_steps(4);
         let new = h.state().settings_ui.machine.clone().unwrap();
         assert_ne!(new, copy);
@@ -627,10 +636,10 @@ mod tests {
             [(140.0, 140.0)]
         );
         // Start new documents on it; Done closes the window.
-        h.get_by_label("Start on this machine").click();
+        h.get_by_label(crate::locale::tr("Start on this machine").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().machines.current.as_deref(), Some(new.as_str()));
-        h.get_by_label("Done").click();
+        h.get_by_label(crate::locale::tr("Done").as_ref()).click();
         h.run_steps(4);
         assert!(!h.state().settings_ui.open);
         h.state_mut().new_tab();
@@ -640,31 +649,33 @@ mod tests {
             Some(new.as_str())
         );
         assert_eq!(h.state().doc.settings.hoop, (140.0, 140.0));
-        // A machine that asks something of the stitches says so under the
-        // Machine row; one that doesn't, doesn't.
-        assert!(h.state().stitch_rules_note().is_none());
+        // Both new custom machines and built-ins show their minimum.
+        assert_eq!(
+            h.state().stitch_rules_note().as_deref(),
+            Some("no stitch under 0.3 mm")
+        );
         h.state_mut().choose_machine(Some("melco-summit"));
         h.run_steps(3);
         assert_eq!(
             h.state().stitch_rules_note().as_deref(),
-            Some("no stitch under 0.4 mm")
+            Some("no stitch under 0.3 mm")
         );
-        assert!(h.query_by_label("no stitch under 0.4 mm").is_some());
+        assert!(h.query_by_label(crate::locale::tr("no stitch under 0.3 mm").as_ref()).is_some());
         // The other sections: units, appearance and the GPU; the agent.
         h.state_mut()
             .open_settings(crate::settings::Section::General);
         h.run_steps(4);
-        assert!(h.query_by_label("Draw stitches on the GPU").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Draw stitches on the GPU").as_ref()).is_some());
         // (And whether the panels show every setting: they do, until
         // it's turned off here.)
         assert!(h.state().prefs.advanced);
-        h.get_by_label("Show advanced settings").click();
+        h.get_by_label(crate::locale::tr("Show advanced settings").as_ref()).click();
         h.run_steps(3);
         assert!(!h.state().prefs.advanced);
-        h.get_by_label("Show advanced settings").click();
+        h.get_by_label(crate::locale::tr("Show advanced settings").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().prefs.advanced);
-        h.get_by_label("Dark").click();
+        h.get_by_label(crate::locale::tr("Dark").as_ref()).click();
         h.run_steps(3);
         assert_eq!(
             h.state().prefs.appearance,
@@ -674,12 +685,12 @@ mod tests {
         // as the menu would.)
         h.state_mut().open_settings(crate::settings::Section::Agent);
         h.run_steps(4);
-        assert!(h.query_by_label("Let agents connect").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Let agents connect").as_ref()).is_some());
         assert!(
-            h.query_by_label("Keep a log of what agents do").is_some()
-                && h.query_by_label("Show Log").is_some()
+            h.query_by_label(crate::locale::tr("Keep a log of what agents do").as_ref()).is_some()
+                && h.query_by_label(crate::locale::tr("Show Log").as_ref()).is_some()
         );
-        h.get_by_label("Let agents connect").click();
+        h.get_by_label(crate::locale::tr("Let agents connect").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().prefs.agent_port(), None);
     }

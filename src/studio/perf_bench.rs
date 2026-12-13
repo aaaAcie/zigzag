@@ -915,7 +915,7 @@ fn scrolling_the_agent_chat() {
     // Where the chat is: just above the prompt.
     let over = {
         use egui_kittest::kittest::Queryable;
-        let r = h.get_by_label("Prompt").rect();
+        let r = h.get_by_label(crate::locale::tr("Prompt").as_ref()).rect();
         egui::pos2(r.center().x, r.top() - 150.0)
     };
     println!(
@@ -985,7 +985,7 @@ fn sending_a_prompt() {
         h.state_mut().agent.prompt = format!("make it greener {round}");
         h.run_steps(2);
         let t = std::time::Instant::now();
-        h.get_by_label("Send").click();
+        h.get_by_label(crate::locale::tr("Send").as_ref()).click();
         h.step();
         let click = t.elapsed().as_secs_f64() * 1000.0;
         let mut frames = 0;
@@ -996,7 +996,7 @@ fn sending_a_prompt() {
         let shown = t.elapsed().as_secs_f64() * 1000.0;
         println!(
             "send {round}: click frame {click:.0} ms, running after {frames} more frames ({shown:.0} ms); stop shown: {}",
-            h.query_by_label("Stop").is_some()
+            h.query_by_label(crate::locale::tr("Stop").as_ref()).is_some()
         );
         h.state_mut().agent.started =
             Some(std::time::Instant::now() - std::time::Duration::from_secs(5));

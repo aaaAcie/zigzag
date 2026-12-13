@@ -417,7 +417,7 @@ impl Studio {
                                         .fixed_decimals(1)
                                         .suffix(" mm"),
                                 )
-                                .on_hover_text("How wide the brush paints. [ and ] change it too.");
+                                .on_hover_text(crate::locale::tr("How wide the brush paints. [ and ] change it too.").into_owned());
                             });
                             crate::theme::keep_together(ui, "smoothness", |ui| {
                                 label(ui, "Smoothness");
@@ -425,7 +425,7 @@ impl Studio {
                                     egui::Slider::new(&mut b.blob_smooth, 0.0..=100.0)
                                         .show_value(false),
                                 )
-                                .on_hover_text("How much of the hand's wobble is taken out");
+                                .on_hover_text(crate::locale::tr("How much of the hand's wobble is taken out").into_owned());
                             });
                         });
                     });

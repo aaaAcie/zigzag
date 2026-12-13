@@ -471,20 +471,20 @@ impl Studio {
                         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         let sn = self.account.screen_name.trim().to_string();
                         let ok = !sn.is_empty() && sn != me.screen_name && !busy;
-                        if (ui.add_enabled(ok, egui::Button::new("Save")).clicked() || enter) && ok
+                        if (ui.add_enabled(ok, egui::Button::new(crate::locale::tr("Save").into_owned())).clicked() || enter) && ok
                         {
                             let device = a.device.clone();
                             self.account.welcome = false;
                             self.account_job(move |base| change_name(base, &device, &sn));
                         }
-                        if ui.add_enabled(!busy, egui::Button::new("Cancel")).clicked() {
+                        if ui.add_enabled(!busy, egui::Button::new(crate::locale::tr("Cancel").into_owned())).clicked() {
                             self.account.editing = false;
                             self.account.screen_name = me.screen_name.clone();
                             self.account.error = None;
                         }
                     } else {
                         ui.label(&me.screen_name);
-                        if ui.add_enabled(!busy, egui::Button::new("Change")).clicked() {
+                        if ui.add_enabled(!busy, egui::Button::new(crate::locale::tr("Change").into_owned())).clicked() {
                             self.account.editing = true;
                             self.account.focus_name = true;
                             self.account.screen_name = me.screen_name.clone();
@@ -504,7 +504,7 @@ impl Studio {
             }
             row(ui, "", |ui, _| {
                 if ui
-                    .add_enabled(!busy, egui::Button::new("Sign Out"))
+                    .add_enabled(!busy, egui::Button::new(crate::locale::tr("Sign Out").into_owned()))
                     .clicked()
                 {
                     let device = a.device.clone();
@@ -526,7 +526,7 @@ impl Studio {
                             .labelled_by(lid);
                         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         let ok = self.account.email.contains('@') && !busy;
-                        send = (ui.add_enabled(ok, egui::Button::new("Sign In")).clicked()
+                        send = (ui.add_enabled(ok, egui::Button::new(crate::locale::tr("Sign In").into_owned())).clicked()
                             || enter)
                             && ok;
                     });
@@ -559,10 +559,10 @@ impl Studio {
                             .filter(char::is_ascii_digit)
                             .count();
                         let ok = digits == 6 && !busy;
-                        go = (ui.add_enabled(ok, egui::Button::new("Continue")).clicked() || enter)
+                        go = (ui.add_enabled(ok, egui::Button::new(crate::locale::tr("Continue").into_owned())).clicked() || enter)
                             && ok;
                         if ui
-                            .add_enabled(!busy, egui::Button::new("Use Another Email"))
+                            .add_enabled(!busy, egui::Button::new(crate::locale::tr("Use Another Email").into_owned()))
                             .clicked()
                         {
                             self.account.step = Step::Email;

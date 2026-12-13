@@ -6,9 +6,21 @@
       "hoops": ["100x100", "70x70"],
       "default_hoop": "100x100",
       "format": "pen",
+      "min_stitch_mm": 0.3,
       "link": "skitch",
       "source": "Sewn on a Skitch from ZigZag.",
       "tested": true
+    },
+    {
+      "id": "brother-m370m",
+      "name": "Brother M370M",
+      "hoops": ["100x100"],
+      "default_hoop": "100x100",
+      "format": "pes",
+      "min_stitch_mm": 0.3,
+      "lock": "triangle:0.5:3",
+      "source": "Brother Innov-is M370 / M370M (100 × 100 mm hoop, PES format).",
+      "tested": false
     },
     {
       "id": "brother-4x4",
@@ -16,6 +28,7 @@
       "hoops": ["100x100"],
       "default_hoop": "100x100",
       "format": "pes",
+      "min_stitch_mm": 0.3,
       "source": "Brother's PE545 product page and its help page on the formats these machines read.",
       "tested": false
     },
@@ -25,6 +38,7 @@
       "hoops": ["130x180", "100x100"],
       "default_hoop": "130x180",
       "format": "pes",
+      "min_stitch_mm": 0.3,
       "source": "Brother's SE2000 and PE900 product pages and its help page on the formats these machines read.",
       "tested": false
     },
@@ -34,7 +48,7 @@
       "hoops": ["200x300", "130x180", "100x100", "40x60"],
       "default_hoop": "200x300",
       "format": "pes",
-      "min_stitch_mm": 0.4,
+      "min_stitch_mm": 0.3,
       "source": "Brother's PR680W product page and brochure (frames 300 × 200, 180 × 130, 100 × 100 and 60 × 40 mm). PR manuals: the machine ships set to delete stitches of 0.3 mm or less.",
       "tested": false
     },
@@ -44,6 +58,7 @@
       "hoops": ["200x360", "200x200", "140x200", "140x140"],
       "default_hoop": "200x360",
       "format": "jef",
+      "min_stitch_mm": 0.3,
       "source": "Janome's 550E page and brochure.",
       "tested": false
     },
@@ -52,6 +67,7 @@
       "name": "Husqvarna Viking Designer Jade 35",
       "hoops": ["150x240", "120x120"],
       "default_hoop": "150x240",
+      "min_stitch_mm": 0.3,
       "source": "The Designer Jade 35 product page. The format it reads isn't confirmed, so none is set.",
       "tested": false
     },
@@ -61,7 +77,7 @@
       "hoops": ["410x393"],
       "default_hoop": "410x393",
       "format": "exp",
-      "min_stitch_mm": 0.4,
+      "min_stitch_mm": 0.3,
       "source": "Melco's Summit manual: the largest sewing field. Add your own hoops in a machine of your own. Shortest stitch from a shop running one, which reports it drops stitches under 0.4 mm.",
       "tested": false
     },
@@ -71,6 +87,7 @@
       "hoops": ["300x400"],
       "default_hoop": "300x400",
       "format": "dst",
+      "min_stitch_mm": 0.3,
       "source": "ZSK's Sprint 8 catalog (tubular field) and its list of the codes the T8 control reads.",
       "tested": false
     },
@@ -80,8 +97,8 @@
       "hoops": ["300x400", "200x300", "130x180", "100x100"],
       "default_hoop": "200x300",
       "format": "dst",
-      "min_stitch_mm": 0.4,
-      "source": "No one machine: Tajima's DST and common frame sizes, for Tajima, Barudan, Ricoma, Happy and others until they have profiles of their own. Shortest stitch 0.4 mm: above the 0.3 mm Brother's PR machines delete as they come, and what a shop reports for its Melco.",
+      "min_stitch_mm": 0.3,
+      "source": "No one machine: Tajima's DST and common frame sizes, for Tajima, Barudan, Ricoma, Happy and others until they have profiles of their own.",
       "tested": false
     }
   ]

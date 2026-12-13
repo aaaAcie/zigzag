@@ -10,7 +10,7 @@ use zigzag::design::{self, Design};
 use zigzag::document::{Document, Settings};
 use zigzag::geom::{Bounds, P};
 use zigzag::params::{Kind, Params};
-use zigzag::svg::{self, Geometry, Shape};
+use zigzag::svg::{Geometry, Shape};
 
 /// The standard hoops, smallest first; any other size is a custom hoop.
 /// (id, label, width mm, height mm). The id is the size as files and
@@ -189,6 +189,12 @@ pub struct Studio {
     pub(crate) shapes: crate::shapes::ShapeState,
     pub(crate) brush: crate::brush::BrushState,
     pub(crate) trace: Option<crate::trace_ui::TraceUi>,
+    /// Source image & trace options for the active tab (if traced from an image).
+    pub(crate) trace_source: Option<crate::trace_ui::TraceSource>,
+    /// Background quick-retrace job triggered from the main toolbar mode switcher.
+    pub(crate) retrace_job: Option<crate::trace_ui::RetraceJob>,
+    /// Floating reference image preview window on the main canvas editor.
+    pub(crate) ref_preview: crate::trace_ui::RefPreviewState,
     pub(crate) snap: crate::snap::SnapState,
     pub(crate) cursor: crate::cursors::CursorState,
     /// Tool group flyouts and torn-off toolbars.
@@ -288,6 +294,7 @@ pub struct Studio {
     pub(crate) pending_history: Option<History>,
     /// An Open / Save As / Export panel on screen (a sheet on macOS).
     pub(crate) file_dialog: Option<crate::file_dialog::Pending>,
+    pub(crate) emb_export: Option<crate::file_dialog::EmbExportJob>,
 
     pub status: String,
     pub(crate) title: String,
@@ -412,6 +419,7 @@ impl Studio {
                     s.account.step = crate::account::Step::Code("you@example.com".into());
                 }
                 Ok("select") => s.select_index(Some(0)),
+                Ok("finished") => s.view_tools.stitch_view = canvas::StitchView::Finished,
                 Ok("issues") => s.open_issues = true,
                 // (A selection box, part way through being dragged out.)
                 Ok("marquee") => s.marquee = Some((P::new(-220.0, -120.0), P::new(60.0, 90.0))),
@@ -711,6 +719,9 @@ impl Studio {
             shapes: Default::default(),
             brush: Default::default(),
             trace: None,
+            trace_source: None,
+            retrace_job: None,
+            ref_preview: Default::default(),
             snap: Default::default(),
             cursor: Default::default(),
             flyouts: Default::default(),
@@ -758,6 +769,7 @@ impl Studio {
             editing: false,
             pending_history: None,
             file_dialog: None,
+            emb_export: None,
             status: "Open an SVG (or drop one on the window).".into(),
             title: String::new(),
             mcp: None,
@@ -843,6 +855,7 @@ impl Studio {
     /// Replace the whole document (open, new). Clears history.
     pub fn set_document(&mut self, doc: Document) {
         self.hoop_custom = false;
+        self.trace_source = None;
         // (A point drag was on the document this replaces.)
         self.path_edit.drag = None;
         self.doc = doc;
@@ -885,14 +898,17 @@ impl Studio {
         // An internal error planning (a panic on some odd geometry) keeps
         // the last plan on screen and says so, rather than ending the app
         // (and then again on the next launch, when the document comes back).
+        let minimal_trims = self.prefs.minimal_trims;
         let planned = zigzag::design::caught(|| {
-            let design = self.doc.plan_cached(&mut self.plan_cache);
-            let issues = checks::check(
+            let opt = self.doc.plan_options();
+            let design = crate::planner::plan_design(
+                &self.doc.name,
                 &self.doc.shapes,
-                &design,
-                &self.doc.plan_options(),
-                Some(self.hoop_dims()),
+                &opt,
+                minimal_trims,
+                &mut self.plan_cache,
             );
+            let issues = checks::check(&self.doc.shapes, &design, &opt, Some(self.hoop_dims()));
             (design, issues)
         });
         match planned {
@@ -967,6 +983,7 @@ impl Studio {
     ) -> Option<Pos2> {
         if let Some(gpu) = &self.gpu
             && self.view_tools.gpu_stitches
+            && opt.view != canvas::StitchView::Finished
         {
             return gpu
                 .borrow_mut()
@@ -1275,7 +1292,7 @@ impl Studio {
     }
 
     /// The open document's folder, where its panels start.
-    fn doc_dir(&self) -> Option<PathBuf> {
+    pub(crate) fn doc_dir(&self) -> Option<PathBuf> {
         self.doc
             .path
             .as_ref()
@@ -1677,6 +1694,7 @@ impl Studio {
 impl eframe::App for Studio {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_file_dialog();
+        self.poll_emb_export();
         if let Some(c) = &mut self.capture {
             c.frame(ctx);
         }
@@ -2147,6 +2165,7 @@ impl Studio {
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(pal.dock))
             .show(ui, |ui| self.doc_tabs(ui));
+        self.ref_preview_panel(ui);
         egui::CentralPanel::no_frame().show(ui, |ui| {
             if self.review.showing.is_some() {
                 self.review_canvas(ui);
@@ -2454,7 +2473,7 @@ impl Studio {
                     Sense::click(),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("Click to reshape how the thread gets here");
+                .on_hover_text(crate::locale::tr("Click to reshape how the thread gets here").into_owned());
             resp.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, "Reshape this connection")
             });
@@ -2563,7 +2582,7 @@ impl Studio {
                             Sense::drag(),
                         )
                         .on_hover_cursor(egui::CursorIcon::Grab)
-                        .on_hover_text("Drag to add a point to the thread's route");
+                        .on_hover_text(crate::locale::tr("Drag to add a point to the thread's route").into_owned());
                     on_it |= resp.hovered() || resp.dragged();
                     if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.dragged()) {
                         self.route_drag = Some(RouteDrag {
@@ -2820,8 +2839,8 @@ impl Studio {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = crate::theme::space::XS;
                             if ui
-                                .add(egui::Button::new("Exit Group").small())
-                                .on_hover_text("Leave this group (Esc)")
+                                .add(egui::Button::new(crate::locale::tr("Exit Group").into_owned()).small())
+                                .on_hover_text(crate::locale::tr("Leave this group (Esc)").into_owned())
                                 .clicked()
                             {
                                 go_to = Some(self.layout.isolated.len() - 1);
@@ -3247,6 +3266,7 @@ impl Studio {
         crate::profile::mark("c:tools");
         // Draw.
         let over = self.design_over_hoop();
+        let finished = self.view_tools.stitch_view == canvas::StitchView::Finished;
         canvas::draw_hoop(
             &painter,
             rect,
@@ -3256,12 +3276,13 @@ impl Studio {
             &self.hoop_label(),
             over,
             color32(self.doc.settings.cloth),
+            finished,
         );
-        if self.view_tools.grid {
+        if self.view_tools.grid && !finished {
             crate::view_tools::draw_grid(&painter, rect, &self.view);
         }
         let opts = DrawOptions {
-            show_jumps: self.prefs.show_jumps && self.drag.is_none() && !self.plan_cut,
+            show_jumps: self.prefs.show_jumps && self.drag.is_none() && !self.plan_cut && !finished,
             limit: self.player.unwrap_or(usize::MAX),
             thread_mm: 0.4,
             view: self.view_tools.stitch_view,
@@ -3311,7 +3332,7 @@ impl Studio {
             self.paint_stitches(&painter, rect, &self.design, &opts, 0, self.replans)
         };
         crate::profile::mark("c:stitches");
-        if sewing.is_none() && self.plan_is_current() && self.drag.is_none() {
+        if !finished && sewing.is_none() && self.plan_is_current() && self.drag.is_none() {
             self.draw_bridges(&painter, rect);
             self.route_handles(ui, &painter, rect);
         }
@@ -3325,27 +3346,29 @@ impl Studio {
         if self.view_tools.points {
             crate::view_tools::draw_points(&painter, rect, &self.view, &self.design, opts.limit);
         }
-        if let Some(i) = self.hovered.filter(|&h| Some(h) != self.sel_index()) {
-            canvas::draw_outline(
-                &painter,
-                rect,
-                &self.view,
-                &self.doc.shapes[i],
-                Stroke::new(1.0, Color32::from_gray(60)),
-            );
-        }
-        for j in self.sel_indices().into_iter().skip(1) {
-            canvas::draw_outline(
-                &painter,
-                rect,
-                &self.view,
-                &self.doc.shapes[j],
-                Stroke::new(1.2, pal.accent),
-            );
-        }
-        if self.tool == Tool::Select && !self.playing {
-            self.draw_selection_box(&painter, rect);
-            self.draw_guides(&painter, rect);
+        if !finished {
+            if let Some(i) = self.hovered.filter(|&h| Some(h) != self.sel_index()) {
+                canvas::draw_outline(
+                    &painter,
+                    rect,
+                    &self.view,
+                    &self.doc.shapes[i],
+                    Stroke::new(1.0, Color32::from_gray(60)),
+                );
+            }
+            for j in self.sel_indices().into_iter().skip(1) {
+                canvas::draw_outline(
+                    &painter,
+                    rect,
+                    &self.view,
+                    &self.doc.shapes[j],
+                    Stroke::new(1.2, pal.accent),
+                );
+            }
+            if self.tool == Tool::Select && !self.playing {
+                self.draw_selection_box(&painter, rect);
+                self.draw_guides(&painter, rect);
+            }
         }
         // The selection box being dragged out, and what it would select.
         if let Some((a, b)) = self.marquee {
@@ -3380,11 +3403,16 @@ impl Studio {
         // The Selection tool shows the selected paths' points too (filled,
         // like Illustrator's and VectorCraft's), not while they're moving.
         crate::profile::mark("c:overlays");
-        if self.tool == Tool::Select && self.drag.is_none() && self.path_edit.drag.is_none() {
+        if !finished
+            && self.tool == Tool::Select
+            && self.drag.is_none()
+            && self.path_edit.drag.is_none()
+        {
             self.draw_selected_points(&painter, rect, pal.accent);
         }
         crate::profile::mark("c:sel_points");
-        if let Some(i) = self.sel_index()
+        if !finished
+            && let Some(i) = self.sel_index()
             && self.hidden_text() != Some(i)
         {
             let s = &self.doc.shapes[i];
@@ -3409,14 +3437,16 @@ impl Studio {
             self.annotate_canvas(&ctx, n, &painter, rect);
         }
         self.draw_notes(&painter, rect, pointer);
-        if matches!(
-            self.tool,
-            Tool::Direct | Tool::Lasso | Tool::Anchor | Tool::AddAnchor | Tool::DeleteAnchor
-        ) || (self.tool == Tool::Pen && self.view_tools.pen.is_empty())
-        {
-            self.draw_path_edit(&painter, rect);
-        } else if self.tool == Tool::Select {
-            self.draw_select_corners(&painter, rect);
+        if !finished {
+            if matches!(
+                self.tool,
+                Tool::Direct | Tool::Lasso | Tool::Anchor | Tool::AddAnchor | Tool::DeleteAnchor
+            ) || (self.tool == Tool::Pen && self.view_tools.pen.is_empty())
+            {
+                self.draw_path_edit(&painter, rect);
+            } else if self.tool == Tool::Select {
+                self.draw_select_corners(&painter, rect);
+            }
         }
         if matches!(self.tool, Tool::AddAnchor | Tool::DeleteAnchor) {
             let add = (self.tool == Tool::AddAnchor) != ctx.input(|i| i.modifiers.alt);
@@ -3880,7 +3910,7 @@ mod tests {
         let (cuts, undo) = (h.state().design.trim_count(), h.state().undo.len());
         h.hover_at(at);
         h.run_steps(2);
-        h.get_by_label("Reshape this connection").click();
+        h.get_by_label(crate::locale::tr("Reshape this connection").as_ref()).click();
         h.run_steps(3);
         let uid = h.state().doc.shapes[right].uid;
         assert_eq!(h.state().route_active, Some(uid));
@@ -3923,7 +3953,7 @@ mod tests {
         h.drop_at(away);
         h.run_steps(2);
         assert_eq!(h.state().route_active, None);
-        assert!(h.query_by_label("Thread route point 1").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Thread route point 1").as_ref()).is_none());
     }
 
     #[test]
@@ -3959,7 +3989,7 @@ mod tests {
         assert!(!h.state().plan_is_current());
         assert_eq!(h.state().route_active, Some(uid));
         assert_eq!(h.state().route_drag, Some(drag));
-        assert!(h.query_by_label("Thread route point 1").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Thread route point 1").as_ref()).is_none());
     }
 
     #[test]
@@ -3990,11 +4020,11 @@ mod tests {
         h.run_steps(4);
         // Nothing in hand: no points to take hold of. Its object selected:
         // there they are.
-        assert!(h.query_by_label("Thread route point 1").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Thread route point 1").as_ref()).is_none());
         let right = h.state().names.iter().position(|n| n == "right").unwrap();
         h.state_mut().set_selection(&[right]);
         h.run_steps(2);
-        h.get_by_label("Thread route point 1");
+        h.get_by_label(crate::locale::tr("Thread route point 1").as_ref());
         let via = |h: &Harness<'_, Studio>| {
             let s = h.state();
             let i = s.names.iter().position(|n| n == "right").unwrap();
@@ -4037,7 +4067,7 @@ mod tests {
         h.run_steps(3);
         assert_eq!(via(&h).len(), 2, "{:?}", via(&h));
         // And a point right-clicked goes.
-        h.get_by_label("Thread route point 1").click_secondary();
+        h.get_by_label(crate::locale::tr("Thread route point 1").as_ref()).click_secondary();
         h.run_steps(3);
         assert_eq!(via(&h).len(), 1);
     }
@@ -4130,7 +4160,7 @@ mod tests {
         assert_eq!(kind(&h, sun), Some(Kind::Fill));
         let before = h.state().design.stitch_count();
 
-        h.get_by_label("Run").click();
+        h.get_by_label(crate::locale::tr("Run").as_ref()).click();
         h.run_steps(3);
         assert_eq!(kind(&h, sun), Some(Kind::Run));
         assert_ne!(
@@ -4151,7 +4181,7 @@ mod tests {
 
         // An 11 mm disc is too wide for a satin column: it's filled, and the
         // checks say why.
-        h.get_by_label("Satin").click();
+        h.get_by_label(crate::locale::tr("Satin").as_ref()).click();
         h.run_steps(3);
         assert_eq!(kind(&h, sun), Some(Kind::Satin));
         assert!(
@@ -4185,7 +4215,7 @@ mod tests {
     #[test]
     fn list_and_canvas_clicks_select_objects() {
         let mut h = studio(None);
-        h.get_by_label("swoosh").click();
+        h.get_by_label(crate::locale::tr("swoosh").as_ref()).click();
         h.run_steps(2);
         assert_eq!(h.state().sel_index(), Some(index_of(&h, "swoosh")));
 
@@ -4267,8 +4297,8 @@ mod tests {
         );
 
         // The Layers panel lists the groups.
-        h.get_by_label("flower");
-        h.get_by_label("Group");
+        h.get_by_label(crate::locale::tr("flower").as_ref());
+        h.get_by_label(crate::locale::tr("Group").as_ref());
     }
 
     fn groups_studio() -> Harness<'static, Studio> {
@@ -4351,7 +4381,7 @@ mod tests {
         double_click(&mut h, at);
         assert_eq!(h.state().layout.isolated, vec!["flower".to_string()]);
         assert_eq!(sorted_sel(&h), petals);
-        h.get_by_label("Exit Group");
+        h.get_by_label(crate::locale::tr("Exit Group").as_ref());
 
         // Again: into the petals, and a drag moves one petal.
         let at = screen_center(&h, petal);
@@ -4592,7 +4622,7 @@ mod tests {
         h.state_mut().prefs.advanced = true;
         h.run_steps(2);
         let before = h.state().design.stitch_count();
-        h.get_by_label("Remove overlaps").click();
+        h.get_by_label(crate::locale::tr("Remove overlaps").as_ref()).click();
         h.run_steps(3);
         assert!(!h.state().doc.settings.remove_overlaps);
         assert_ne!(

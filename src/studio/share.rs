@@ -1458,11 +1458,11 @@ impl Studio {
                         .font(egui::FontId::proportional(13.0))
                         .align(egui::Align2::LEFT_CENTER),
                 )
-                .on_hover_text("The design's page");
+                .on_hover_text(crate::locale::tr("The design's page").into_owned());
                 if ui
                     .add_enabled(
                         !busy,
-                        egui::Button::new("Copy").min_size(Vec2::new(56.0, 28.0)),
+                        egui::Button::new(crate::locale::tr("Copy").into_owned()).min_size(Vec2::new(56.0, 28.0)),
                     )
                     .clicked()
                 {
@@ -1474,13 +1474,13 @@ impl Studio {
         ui.horizontal(|ui| {
             ui.set_min_height(28.0);
             if self.share.confirm_delete {
-                ui.label("Delete it from zigzag.diy?");
+                ui.label(crate::locale::tr("Delete it from zigzag.diy?").into_owned());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // (Not while a share is under way: the two would cross.)
-                    if ui.add_enabled(!busy, egui::Button::new("Delete")).clicked() {
+                    if ui.add_enabled(!busy, egui::Button::new(crate::locale::tr("Delete").into_owned())).clicked() {
                         *delete = true;
                     }
-                    if ui.button("Keep").clicked() {
+                    if ui.button(crate::locale::tr("Keep").into_owned()).clicked() {
                         self.share.confirm_delete = false;
                     }
                 });
@@ -1505,7 +1505,7 @@ impl Studio {
                         "Get Share Link",
                         !busy && !self.doc.shapes.is_empty(),
                     )
-                    .on_hover_text("Put it on zigzag.diy as set above, and copy its address")
+                    .on_hover_text(crate::locale::tr("Put it on zigzag.diy as set above, and copy its address").into_owned())
                     .clicked()
                     {
                         self.share.copy_when_done = true;
@@ -1572,7 +1572,7 @@ impl Studio {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if changed && b.settings.access != Access::Private {
                     if underlined(ui, "Update")
-                        .on_hover_text("Changed since it was shared: put this version up")
+                        .on_hover_text(crate::locale::tr("Changed since it was shared: put this version up").into_owned())
                         .clicked()
                     {
                         *apply = true;
@@ -1650,7 +1650,7 @@ impl Studio {
                     // Share or Export; More and close.
                     ui.horizontal(|ui| {
                         if menu {
-                            ui.label(egui::RichText::new("Share").size(15.0));
+                            ui.label(egui::RichText::new(crate::locale::tr("Share").into_owned()).size(15.0));
                         } else {
                             crate::theme::segmented(
                                 ui,
@@ -1668,7 +1668,7 @@ impl Studio {
                             egui::Popup::menu(&more).show(|ui| {
                                 ui.set_max_width(260.0);
                                 if ui
-                                    .add_enabled(before.is_some() && !busy, egui::Button::new("Delete from zigzag.diy…"))
+                                    .add_enabled(before.is_some() && !busy, egui::Button::new(crate::locale::tr("Delete from zigzag.diy…").into_owned()))
                                     .clicked()
                                 {
                                     self.share.confirm_delete = true;
@@ -1779,7 +1779,7 @@ impl Studio {
                             });
                             fm.row("License", |ui, _| {
                                 let lic = value_link(ui, license_name(&s.license), Icon::ChevronDown, "License")
-                                    .on_hover_text("What others may do with it");
+                                    .on_hover_text(crate::locale::tr("What others may do with it").into_owned());
                                 peek(ui, &lic, self.share.peek == Some("license"));
                                 egui::Popup::menu(&lic).show(|ui| {
                                     options_menu(ui);
@@ -1802,7 +1802,7 @@ impl Studio {
                                     Icon::ChevronDown,
                                     "Downloads",
                                 )
-                                .on_hover_text("What others can download");
+                                .on_hover_text(crate::locale::tr("What others can download").into_owned());
                                 peek(ui, &dl, self.share.peek == Some("downloads"));
                                 egui::Popup::menu(&dl).show(|ui| {
                                     options_menu(ui);
@@ -2530,28 +2530,28 @@ mod tests {
         // Opening it shares nothing: a choice made now waits for Share.
         h.state_mut().open_share();
         h.run_steps(2);
-        h.get_by_label("Downloads: Editable design and machine files")
+        h.get_by_label(crate::locale::tr("Downloads: Editable design and machine files").as_ref())
             .click();
         h.run_steps(2);
-        h.get_by_label("Machine files only").click();
+        h.get_by_label(crate::locale::tr("Machine files only").as_ref()).click();
         h.run_steps(2);
         assert!(h.state().share.busy.is_none());
         assert!(
             f.log.lock().unwrap().is_empty(),
             "nothing sent before Share"
         );
-        assert!(h.query_by_label("Copy").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Copy").as_ref()).is_none());
 
         // Share: anyone (the default), and that choice.
-        h.get_by_label("Get Share Link").click();
+        h.get_by_label(crate::locale::tr("Get Share Link").as_ref()).click();
         h.run_steps(1);
         wait(&mut h);
         assert_eq!(h.state().share.error, None);
         let r = h.state_mut().share.store().shares[0].clone();
         assert_eq!(r.settings.access, Access::Public);
         assert_eq!(r.url.as_deref(), Some("https://zigzag.diy/share/a1"));
-        assert!(h.query_by_label("Who can see it: Anyone").is_some());
-        assert!(h.query_by_label("Copy").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Who can see it: Anyone").as_ref()).is_some());
+        assert!(h.query_by_label(crate::locale::tr("Copy").as_ref()).is_some());
         {
             let st = f.state.lock().unwrap();
             let a = &st["assets"]["a1"];
@@ -2572,9 +2572,9 @@ mod tests {
         }
 
         // A link instead: forever, unless a time is chosen.
-        h.get_by_label("Who can see it: Anyone").click();
+        h.get_by_label(crate::locale::tr("Who can see it: Anyone").as_ref()).click();
         h.run_steps(2);
-        h.get_by_label("Anyone with the link").click();
+        h.get_by_label(crate::locale::tr("Anyone with the link").as_ref()).click();
         h.run_steps(1);
         wait(&mut h);
         let r = h.state_mut().share.store().shares[0].clone();
@@ -2585,24 +2585,24 @@ mod tests {
         assert!(r.expires.unwrap() > now_ms() + 99 * 365 * 86_400_000);
         assert!(r.url.unwrap().contains("?s=1"));
         assert!(
-            h.query_by_label("Who can see it: Anyone with the link")
+            h.query_by_label(crate::locale::tr("Who can see it: Anyone with the link").as_ref())
                 .is_some()
         );
         // A month: a new link, from the second dropdown on the same line.
-        h.get_by_label("Link works: forever").click();
+        h.get_by_label(crate::locale::tr("Link works: forever").as_ref()).click();
         h.run_steps(2);
-        h.get_by_label("1 month").click();
+        h.get_by_label(crate::locale::tr("1 month").as_ref()).click();
         h.run_steps(1);
         wait(&mut h);
         let r = h.state_mut().share.store().shares[0].clone();
         assert_eq!(r.settings.days, 30);
         assert!(r.url.unwrap().contains("?s=2"));
-        assert!(h.query_by_label("Link works: for 1 month").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Link works: for 1 month").as_ref()).is_some());
 
         // The license.
-        h.get_by_label("License: CC BY 4.0").click();
+        h.get_by_label(crate::locale::tr("License: CC BY 4.0").as_ref()).click();
         h.run_steps(2);
-        h.get_by_label("CC0 (public domain)").click();
+        h.get_by_label(crate::locale::tr("CC0 (public domain)").as_ref()).click();
         h.run_steps(1);
         wait(&mut h);
         assert_eq!(
@@ -2611,7 +2611,7 @@ mod tests {
         );
 
         // The name, with the pencil.
-        h.get_by_label("Name: badge").click();
+        h.get_by_label(crate::locale::tr("Name: badge").as_ref()).click();
         h.run_steps(2);
         // (The field has the focus: type into it.)
         h.event(egui::Event::Text("2".into()));
@@ -2634,9 +2634,9 @@ mod tests {
         // A change that doesn't reach the server isn't left looking made:
         // the panel shows how it's shared, and the choice can be made again.
         let base = h.state_mut().share.base.replace("http://127.0.0.1:9".into());
-        h.get_by_label("License: CC0 (public domain)").click();
+        h.get_by_label(crate::locale::tr("License: CC0 (public domain)").as_ref()).click();
         h.run_steps(2);
-        h.get_by_label("CC BY 4.0").click();
+        h.get_by_label(crate::locale::tr("CC BY 4.0").as_ref()).click();
         h.run_steps(1);
         wait(&mut h);
         assert!(h.state().share.error.is_some());
@@ -2644,11 +2644,11 @@ mod tests {
             h.state().share.settings.as_ref().unwrap().license,
             "CC0-1.0"
         );
-        assert!(h.query_by_label("License: CC0 (public domain)").is_some());
+        assert!(h.query_by_label(crate::locale::tr("License: CC0 (public domain)").as_ref()).is_some());
         h.state_mut().share.base = base;
 
         // Escape ends a rename, and leaves the panel up.
-        h.get_by_label("Name: badge2").click();
+        h.get_by_label(crate::locale::tr("Name: badge2").as_ref()).click();
         h.run_steps(2);
         h.key_press(egui::Key::Escape);
         h.run_steps(2);
@@ -2721,7 +2721,7 @@ mod tests {
         // Shared first, as this computer's guest.
         h.state_mut().open_share();
         h.run_steps(2);
-        h.get_by_label("Get Share Link").click();
+        h.get_by_label(crate::locale::tr("Get Share Link").as_ref()).click();
         settle(&mut h);
         assert_eq!(h.state_mut().share.store().shares[0].by, None);
         h.state_mut().share.open = None;
@@ -2732,14 +2732,14 @@ mod tests {
         h.run_steps(2);
         h.state_mut().account.email = "kelly@example.com".into();
         h.run_steps(1);
-        h.get_by_label("Sign In").click();
+        h.get_by_label(crate::locale::tr("Sign In").as_ref()).click();
         settle(&mut h);
         assert!(
             matches!(&h.state().account.step, crate::account::Step::Code(e) if e == "kelly@example.com")
         );
         h.state_mut().account.code = "123 456".into();
         h.run_steps(1);
-        h.get_by_label("Continue").click();
+        h.get_by_label(crate::locale::tr("Continue").as_ref()).click();
         settle(&mut h);
         assert_eq!(h.state().account.error, None);
         let a = h.state_mut().account.signed_in().unwrap();
@@ -2755,7 +2755,7 @@ mod tests {
         let store = h.state_mut().share.store();
         assert_eq!(store.guest, None, "the guest is gone");
         assert_eq!(store.shares[0].by.as_deref(), Some("kelly@example.com"));
-        assert!(h.query_by_label("Sign Out").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Sign Out").as_ref()).is_some());
         // Kept: a new launch is signed in too.
         let back = crate::account::AccountFile::at(dir.join("account.json"));
         assert_eq!(back.account, Some(a));
@@ -2764,9 +2764,9 @@ mod tests {
         // Signed in, a change goes as the account.
         h.state_mut().open_share();
         h.run_steps(2);
-        h.get_by_label("License: CC BY 4.0").click();
+        h.get_by_label(crate::locale::tr("License: CC BY 4.0").as_ref()).click();
         h.run_steps(2);
-        h.get_by_label("CC0 (public domain)").click();
+        h.get_by_label(crate::locale::tr("CC0 (public domain)").as_ref()).click();
         settle(&mut h);
         assert_eq!(h.state().share.error, None);
         assert_eq!(
@@ -2779,7 +2779,7 @@ mod tests {
         h.state_mut()
             .open_settings(crate::settings::Section::Account);
         h.run_steps(2);
-        h.get_by_label("Sign Out").click();
+        h.get_by_label(crate::locale::tr("Sign Out").as_ref()).click();
         settle(&mut h);
         assert!(h.state_mut().account.signed_in().is_none());
         assert_eq!(f.state.lock().unwrap()["signed_out"], true);
@@ -2839,18 +2839,18 @@ mod tests {
             .build_ui_state(|ui, s: &mut Studio| s.frame(ui), studio);
         settle(&mut h);
         assert!(
-            h.query_by_label("dreamy-applique-575").is_some(),
+            h.query_by_label(crate::locale::tr("dreamy-applique-575").as_ref()).is_some(),
             "shown, not in a field"
         );
         assert!(!h.state().account.editing);
 
         // Change: a field; a taken name says so and nothing is saved.
-        h.get_by_label("Change").click();
+        h.get_by_label(crate::locale::tr("Change").as_ref()).click();
         h.run_steps(2);
         assert!(h.state().account.editing);
         h.state_mut().account.screen_name = "taken-name".into();
         h.run_steps(1);
-        h.get_by_label("Save").click();
+        h.get_by_label(crate::locale::tr("Save").as_ref()).click();
         settle(&mut h);
         assert_eq!(h.state().account.error.as_deref(), Some("Taken"));
         assert!(h.state().account.editing);
@@ -2859,17 +2859,17 @@ mod tests {
         // A free one: taken, and shown again as text.
         h.state_mut().account.screen_name = "kelly-stitches".into();
         h.run_steps(1);
-        h.get_by_label("Save").click();
+        h.get_by_label(crate::locale::tr("Save").as_ref()).click();
         settle(&mut h);
         assert_eq!(f.state.lock().unwrap()["screen_name"], "kelly-stitches");
         assert!(!h.state().account.editing);
-        assert!(h.query_by_label("kelly-stitches").is_some());
+        assert!(h.query_by_label(crate::locale::tr("kelly-stitches").as_ref()).is_some());
 
         // Cancel puts it back.
-        h.get_by_label("Change").click();
+        h.get_by_label(crate::locale::tr("Change").as_ref()).click();
         h.run_steps(2);
         h.state_mut().account.screen_name = "something-else".into();
-        h.get_by_label("Cancel").click();
+        h.get_by_label(crate::locale::tr("Cancel").as_ref()).click();
         h.run_steps(2);
         assert!(!h.state().account.editing);
         assert_eq!(h.state().account.screen_name, "kelly-stitches");

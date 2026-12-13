@@ -140,9 +140,10 @@ pub fn nearest(b: Brand, c: [u8; 3]) -> ([u8; 3], &'static str, Option<&'static 
 }
 
 pub(crate) fn label(name: &str, number: Option<&str>) -> String {
+    let name = crate::locale::tr(name);
     match number {
-        Some(k) => format!("{name} ({k})"),
-        None => name.to_string(),
+        Some(k) => format!("{} ({k})", name),
+        None => name.into_owned(),
     }
 }
 
@@ -281,7 +282,7 @@ impl Studio {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if crate::theme::icon_button(ui, crate::icons::Icon::Close, "Close", false, 20.0)
-                    .on_hover_text("Close (Esc)")
+                    .on_hover_text(crate::locale::tr("Close (Esc)").into_owned())
                     .clicked()
                 {
                     self.close_picker();
@@ -312,7 +313,7 @@ impl Studio {
                 ui.add_space(space::XS / 2.0);
                 if mixed {
                     ui.label(
-                        egui::RichText::new("Several threads")
+                        egui::RichText::new(crate::locale::tr("Several threads").into_owned())
                             .size(13.0)
                             .color(p.text),
                     );
@@ -387,7 +388,7 @@ impl Studio {
             .any(|&i| self.doc.shapes[i].color != self.doc.shapes[i].paint)
         {
             section(ui);
-            if ui.button("Use the SVG's Color").clicked() {
+            if ui.button(crate::locale::tr("Use the SVG's Color").into_owned()).clicked() {
                 for &i in &sel {
                     self.doc.shapes[i].color = self.doc.shapes[i].paint;
                 }
@@ -503,7 +504,7 @@ impl Studio {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, label(name, number))
             });
             if swr
-                .on_hover_text("Change this thread everywhere it's used")
+                .on_hover_text(crate::locale::tr("Change this thread everywhere it's used").into_owned())
                 .clicked()
             {
                 select = Some(objects.clone());
@@ -553,15 +554,15 @@ impl Studio {
         // (Wrapped: in a narrow dock the counts go under the buttons.)
         ui.horizontal_wrapped(|ui| {
             if ui
-                .button("Group Colors")
-                .on_hover_text("Fewer thread changes, without breaking layering")
+                .button(crate::locale::tr("Group Colors").into_owned())
+                .on_hover_text(crate::locale::tr("Fewer thread changes, without breaking layering").into_owned())
                 .clicked()
             {
                 self.group_colors();
             }
             if ui
-                .button("Simplify…")
-                .on_hover_text("Fewer threads, small details and trims (Object › Simplify Design…)")
+                .button(crate::locale::tr("Simplify…").into_owned())
+                .on_hover_text(crate::locale::tr("Fewer threads, small details and trims (Object › Simplify Design…)").into_owned())
                 .clicked()
             {
                 self.open_design_dialog();
@@ -595,8 +596,8 @@ impl Studio {
             }
         }
         if ui
-            .add(egui::Button::new("Match All to Palette").small())
-            .on_hover_text("Change every color in the design to the nearest one in this palette")
+            .add(egui::Button::new(crate::locale::tr("Match All to Palette").into_owned()).small())
+            .on_hover_text(crate::locale::tr("Change every color in the design to the nearest one in this palette").into_owned())
             .clicked()
         {
             self.match_all_to_palette();
@@ -649,20 +650,20 @@ mod tests {
         let mut h = studio();
         assert!(h.state().view_tools.thread_order, "sewing order first");
         // Four blocks, Ultramarine twice; a row selects what it sews.
-        assert!(h.query_by_label("1 Ultramarine (406)").is_some());
-        assert!(h.query_by_label("4 Ultramarine (406)").is_some());
-        h.get_by_label("2 Pumpkin (126)").click();
+        assert!(h.query_by_label(crate::locale::tr("1 Ultramarine (406)").as_ref()).is_some());
+        assert!(h.query_by_label(crate::locale::tr("4 Ultramarine (406)").as_ref()).is_some());
+        h.get_by_label(crate::locale::tr("2 Pumpkin (126)").as_ref()).click();
         h.run_steps(2);
         let sun = h.state().names.iter().position(|n| n == "sun").unwrap();
         assert_eq!(h.state().sel_indices(), vec![sun]);
         // By color: each thread once.
-        h.get_by_label("By Color").click();
+        h.get_by_label(crate::locale::tr("By Color").as_ref()).click();
         h.run_steps(2);
         assert!(!h.state().view_tools.thread_order);
-        assert!(h.query_by_label("1 Ultramarine (406)").is_none());
-        assert!(h.query_all_by_label("Ultramarine (406)").count() > 0);
+        assert!(h.query_by_label(crate::locale::tr("1 Ultramarine (406)").as_ref()).is_none());
+        assert!(h.query_all_by_label(crate::locale::tr("Ultramarine (406)").as_ref()).count() > 0);
         // Group Colors is there either way.
-        assert!(h.query_by_label("Group Colors").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Group Colors").as_ref()).is_some());
     }
 
     #[test]
@@ -679,7 +680,7 @@ mod tests {
         h.state_mut().set_selection(&[0, 1]);
         h.run_steps(2);
         // (The two are in different threads.)
-        h.get_by_label("Thread Color: several").click();
+        h.get_by_label(crate::locale::tr("Thread Color: several").as_ref()).click();
         h.run_steps(2);
         let (c, name, number) = chart(Brand::Brother)[10];
         h.get_by_label(&label(name, number)).click();
@@ -691,14 +692,14 @@ mod tests {
             "applies to the whole selection"
         );
         assert_eq!(h.state().undo.len(), 1);
-        h.get_by_label("Use the SVG's Color").click();
+        h.get_by_label(crate::locale::tr("Use the SVG's Color").as_ref()).click();
         h.run_steps(3);
         assert_eq!(h.state().doc.shapes[0].color, h.state().doc.shapes[0].paint);
 
         // Make a palette from the design, add the current thread with +.
-        h.get_by_label("Palette menu").click();
+        h.get_by_label(crate::locale::tr("Palette menu").as_ref()).click();
         h.run_steps(2);
-        h.get_by_label("New Palette from This Design").click();
+        h.get_by_label(crate::locale::tr("New Palette from This Design").as_ref()).click();
         h.run_steps(2);
         assert_eq!(h.state().palettes.mine.len(), 1);
         let n = h.state().palettes.mine[0].colors.len();
@@ -707,13 +708,13 @@ mod tests {
         h.state_mut().set_selection(&[0]);
         h.state_mut().doc.shapes[0].color = [1, 2, 3];
         h.run_steps(2);
-        h.get_by_label("Add Color").click();
+        h.get_by_label(crate::locale::tr("Add Color").as_ref()).click();
         h.run_steps(2);
         assert_eq!(h.state().palettes.mine[0].colors.len(), n + 1);
         // The close button closes the picker.
-        h.get_by_label("Close").click();
+        h.get_by_label(crate::locale::tr("Close").as_ref()).click();
         h.run_steps(2);
-        assert!(h.query_by_label("Add Color").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Add Color").as_ref()).is_none());
     }
 
     #[test]
@@ -730,8 +731,8 @@ mod tests {
         h.run_steps(2);
         let navy = h.state().doc.shapes[disc].color;
         assert_eq!(h.state().selection_thread(), SelThread::One(navy));
-        assert!(h.query_by_label("Thread Color").is_some());
-        assert!(h.query_by_label("Thread Color: several").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Thread Color").as_ref()).is_some());
+        assert!(h.query_by_label(crate::locale::tr("Thread Color: several").as_ref()).is_none());
         // The disc and the sun aren't: a question mark, not the disc's
         // color, in the tool strip and in the bar under the design.
         let (c, name, number) = chart(Brand::Brother)[10];
@@ -739,14 +740,14 @@ mod tests {
         h.state_mut().set_selection(&[disc, sun]);
         h.run_steps(2);
         assert_eq!(h.state().selection_thread(), SelThread::Mixed);
-        assert!(h.query_by_label("Thread Color").is_none());
-        assert!(h.query_by_label("Thread color: several").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Thread Color").as_ref()).is_none());
+        assert!(h.query_by_label(crate::locale::tr("Thread color: several").as_ref()).is_some());
         // Its picker says so, and marks no thread as the current one.
-        h.get_by_label("Thread Color: several").click();
+        h.get_by_label(crate::locale::tr("Thread Color: several").as_ref()).click();
         h.run_steps(2);
-        assert!(h.query_by_label("Several threads").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Several threads").as_ref()).is_some());
         assert!(
-            h.query_by_label("Pick one for all 2 selected layers")
+            h.query_by_label(crate::locale::tr("Pick one for all 2 selected layers").as_ref())
                 .is_some()
         );
         // Picking the thread the first layer already has still gives it
@@ -755,7 +756,7 @@ mod tests {
         h.run_steps(3);
         assert_eq!(h.state().doc.shapes[sun].color, c);
         assert_eq!(h.state().selection_thread(), SelThread::One(c));
-        assert!(h.query_by_label("Several threads").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Several threads").as_ref()).is_none());
     }
 
     /// A palette made from a thread kit holds just that kit's threads,
@@ -767,13 +768,13 @@ mod tests {
         h.state_mut().dock.toggle(crate::dock::PanelId::Threads);
         h.state_mut().set_selection(&[0]);
         h.run_steps(2);
-        h.get_by_label("Thread Color").click();
+        h.get_by_label(crate::locale::tr("Thread Color").as_ref()).click();
         h.run_steps(2);
-        h.get_by_label("Palette menu").click();
+        h.get_by_label(crate::locale::tr("Palette menu").as_ref()).click();
         h.run_steps(2);
-        h.get_by_label("New Palette from Thread Kit").click();
+        h.get_by_label(crate::locale::tr("New Palette from Thread Kit").as_ref()).click();
         h.run_steps(2);
-        h.get_by_label("Brother 12 Colors").click();
+        h.get_by_label(crate::locale::tr("Brother 12 Colors").as_ref()).click();
         h.run_steps(3);
         let p = &h.state().palettes;
         assert_eq!(p.mine.len(), 1);
@@ -781,8 +782,8 @@ mod tests {
         assert_eq!(p.mine[0].colors.len(), 12);
         assert_eq!(p.source, crate::palettes::Source::Mine(0));
         // Swatches are named as threads, not hex codes.
-        assert!(h.query_by_label("Flesh Pink (124)").is_some());
-        assert!(h.query_by_label("Clay Brown (339)").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Flesh Pink (124)").as_ref()).is_some());
+        assert!(h.query_by_label(crate::locale::tr("Clay Brown (339)").as_ref()).is_some());
 
         // Linen is in Brother's 40 set though not in the PEC chart.
         let forty = crate::kits::KITS
@@ -813,10 +814,10 @@ mod tests {
         h.state_mut().palettes.source = crate::palettes::Source::Chart(Brand::Janome);
         h.run_steps(1);
         // The palette is off in the panel by default; its menu shows it.
-        assert!(h.query_by_label("Match All to Palette").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Match All to Palette").as_ref()).is_none());
         h.state_mut().dock.show_palette = true;
         h.run_steps(2);
-        h.get_by_label("Match All to Palette").click();
+        h.get_by_label(crate::locale::tr("Match All to Palette").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().status.contains("Matched"), "{}", h.state().status);
         for s in &h.state().doc.shapes {

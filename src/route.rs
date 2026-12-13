@@ -41,6 +41,7 @@ pub struct Zone {
     /// Which connected piece of the zone each cell is in (0: none), so two
     /// ends with no way between them are known without searching for one.
     piece: Vec<u32>,
+    pieces: u32,
     /// The search's working arrays, kept between routes.
     search: RefCell<Search>,
     /// Where two pieces of the zone come nearest each other, as asked.
@@ -48,7 +49,7 @@ pub struct Zone {
 }
 
 /// By the two pieces: a cell of each, if they come within a hop.
-type Gaps = std::collections::HashMap<(u32, u32), Option<(usize, usize)>>;
+type Gaps = std::collections::HashMap<(u32, u32, u64), Option<(usize, usize)>>;
 
 /// What a search knows of each cell it has reached: valid where `seen`
 /// holds this search's number (so a new search needn't wipe them).
@@ -63,11 +64,23 @@ struct Search {
 impl Zone {
     /// The union of `parts` (each with its fill rule) within `bounds`.
     pub fn new(parts: &[(&[Polyline], FillRule)], bounds: Bounds) -> Option<Zone> {
+        Self::with_resolution(parts, bounds, CELL)
+    }
+
+    pub(crate) fn fine(parts: &[(&[Polyline], FillRule)], bounds: Bounds) -> Option<Zone> {
+        Self::with_resolution(parts, bounds, CELL * 0.5)
+    }
+
+    fn with_resolution(
+        parts: &[(&[Polyline], FillRule)],
+        bounds: Bounds,
+        resolution: f64,
+    ) -> Option<Zone> {
         if bounds.is_empty() {
             return None;
         }
         let (bw, bh) = (bounds.width().max(1.0), bounds.height().max(1.0));
-        let cell = CELL.max((bw * bh / MAX_CELLS).sqrt());
+        let cell = resolution.max((bw * bh / MAX_CELLS).sqrt());
         // A ring of empty cells all round: the edge is always an edge.
         let min = P::new(bounds.min.x - cell, bounds.min.y - cell);
         let w = (bw / cell).ceil() as usize + 2;
@@ -155,6 +168,7 @@ impl Zone {
             w,
             h,
             piece: Vec::new(),
+            pieces: 0,
             clear,
             search: RefCell::default(),
             gaps: RefCell::default(),
@@ -179,6 +193,7 @@ impl Zone {
             }
         }
         zone.piece = piece;
+        zone.pieces = pieces;
         Some(zone)
     }
 
@@ -227,6 +242,21 @@ impl Zone {
         self.cell_of(p).is_some_and(|k| self.clear[k] > 0)
     }
 
+    fn short_hops(&self, k: usize, hop: f64) -> impl Iterator<Item = usize> + '_ {
+        let reach = ((hop / self.cell).ceil() as i32).min(8);
+        let (r, c) = ((k / self.w) as i32, (k % self.w) as i32);
+        let p = self.center(k);
+        ((r - reach).max(0)..=(r + reach).min(self.h as i32 - 1)).flat_map(move |rr| {
+            ((c - reach).max(0)..=(c + reach).min(self.w as i32 - 1)).filter_map(move |cc| {
+                let n = rr as usize * self.w + cc as usize;
+                (self.clear[n] > 0
+                    && self.piece[n] != self.piece[k]
+                    && p.dist(self.center(n)) <= hop + 1e-6)
+                    .then_some(n)
+            })
+        })
+    }
+
     /// The zone's cell at `p`, or the nearest within a couple of cells (a
     /// row's end sits on the outline, or just past it with pull added) or
     /// within `hop` units, whichever is further.
@@ -266,7 +296,7 @@ impl Zone {
 
     /// What the straight line between two cells costs, counted as the
     /// search counts its steps (`None` if it leaves the zone).
-    fn line_cost(&self, a: usize, b: usize) -> Option<f64> {
+    fn line_cost(&self, a: usize, b: usize, weight: &impl Fn(usize) -> f64) -> Option<f64> {
         let (pa, pb) = (self.center(a), self.center(b));
         let d = pa.dist(pb);
         let n = (d / (self.cell * 0.5)).ceil().max(1.0) as usize;
@@ -276,7 +306,7 @@ impl Zone {
             if self.clear[k] == 0 {
                 return None;
             }
-            cost += d / n as f64 * self.weight(k);
+            cost += d / n as f64 * weight(k);
         }
         Some(cost)
     }
@@ -301,16 +331,27 @@ impl Zone {
     /// (the end of a satin, a corner of its column) is as short as the gaps
     /// that are sewn straight across anyway.
     ///
-    /// And the same hop will do once on the way, between two pieces of the
-    /// zone that come that near each other: two columns of a letter still
-    /// to sew, the tip of one already sewn between them.
+    /// The same hop can cross one gap between pieces of the zone.
     pub fn route_from(&self, from: P, to: P, max_len: f64, hop: f64) -> Option<Polyline> {
-        if let Some(way) = self.route_on(from, to, max_len, hop) {
-            return Some(way);
-        }
-        if hop <= 0.0 {
-            return None;
-        }
+        self.route_on(from, to, max_len, hop).or_else(|| {
+            (hop > 0.0)
+                .then(|| self.one_gap(from, to, max_len, hop))
+                .flatten()
+        })
+    }
+
+    /// Bounded fallback for a recorded cut. Keep the more expensive
+    /// multi-gap search out of approximate endpoint scoring.
+    pub(crate) fn route_multi(&self, from: P, to: P, max_len: f64, hop: f64) -> Option<Polyline> {
+        self.route_from(from, to, max_len, hop).or_else(|| {
+            if hop <= 0.0 || self.pieces <= 2 {
+                return None;
+            }
+            self.route_weighted(from, to, max_len, hop, &|k| self.weight(k), true)
+        })
+    }
+
+    fn one_gap(&self, from: P, to: P, max_len: f64, hop: f64) -> Option<Polyline> {
         let goal = self.enter(to, 0.0, None)?;
         let start = self.enter(from, hop, None)?;
         let (here, there) = (self.piece[start], self.piece[goal]);
@@ -320,7 +361,7 @@ impl Zone {
         let (a, b) = *self
             .gaps
             .borrow_mut()
-            .entry((here, there))
+            .entry((here, there, hop.to_bits()))
             .or_insert_with(|| self.gap(here, there, hop))
             .as_ref()?;
         let (a, b) = (self.center(a), self.center(b));
@@ -335,9 +376,9 @@ impl Zone {
     /// The two cells, one of each of two pieces of the zone, that are
     /// nearest each other, if no more than `hop` apart.
     fn gap(&self, here: u32, there: u32, hop: f64) -> Option<(usize, usize)> {
-        // (Between cells' centers: a cell further than between their
-        // edges.)
-        let limit = hop + self.cell;
+        // Strictly honor `hop` (consistent with `short_hops`) so we never bridge
+        // an open cutout gap wider than the allowed no-trim distance.
+        let limit = hop + 1e-6;
         let reach = (limit / self.cell).ceil() as i32;
         let mut best: Option<(f64, usize, usize)> = None;
         for k in 0..self.clear.len() {
@@ -364,11 +405,64 @@ impl Zone {
 
     /// [`Zone::route_from`] over one piece of the zone.
     fn route_on(&self, from: P, to: P, max_len: f64, hop: f64) -> Option<Polyline> {
+        self.route_weighted(from, to, max_len, hop, &|k| self.weight(k), false)
+    }
+
+    /// Try a different path on the same ground, steering away from rows
+    /// already covered by face stitching. This does not enlarge the zone.
+    pub(crate) fn route_avoiding_rows(
+        &self,
+        from: P,
+        to: P,
+        max_len: f64,
+        hop: f64,
+        rows: &[(P, P)],
+    ) -> Option<Polyline> {
+        self.route_penalizing_rows(from, to, max_len, hop, rows, 15.0)
+    }
+
+    pub(crate) fn route_penalizing_rows(
+        &self,
+        from: P,
+        to: P,
+        max_len: f64,
+        hop: f64,
+        rows: &[(P, P)],
+        penalty: f64,
+    ) -> Option<Polyline> {
+        let mut sewn = vec![false; self.clear.len()];
+        for &(a, b) in rows {
+            let steps = (a.dist(b) / (self.cell * 0.5)).ceil().max(1.0) as usize;
+            for i in 0..=steps {
+                if let Some(k) = self.cell_of(a.lerp(b, i as f64 / steps as f64)) {
+                    sewn[k] = true;
+                }
+            }
+        }
+        self.route_weighted(
+            from,
+            to,
+            max_len,
+            hop,
+            &|k| self.weight(k) + if sewn[k] { penalty } else { 0.0 },
+            false,
+        )
+    }
+
+    fn route_weighted(
+        &self,
+        from: P,
+        to: P,
+        max_len: f64,
+        hop: f64,
+        weight: &impl Fn(usize) -> f64,
+        gaps: bool,
+    ) -> Option<Polyline> {
         // (Onto the ground the far end is on, where that's within the hop:
         // the nearest hidden ground may be another piece of it, with no
         // way across.)
         let goal = self.enter(to, 0.0, None)?;
-        let start = self.enter(from, hop, Some(self.piece[goal]))?;
+        let start = self.enter(from, hop, (!gaps).then_some(self.piece[goal]))?;
         let goal_at = self.center(goal);
         // A*: steps cost their length, more along the zone's edge.
         let budget = max_len * NEAR_EDGE;
@@ -399,13 +493,17 @@ impl Zone {
                 found = true;
                 break;
             }
-            for n in self.steps(k) {
-                let step = if n / self.w != k / self.w && n % self.w != k % self.w {
-                    std::f64::consts::SQRT_2
-                } else {
-                    1.0
-                } * self.cell;
-                let g = cost[k] + step * self.weight(n);
+            let jumps = (gaps && self.clear[k] == 1)
+                .then(|| self.short_hops(k, hop))
+                .into_iter()
+                .flatten();
+            for (n, penalty) in self
+                .steps(k)
+                .map(|n| (n, 0.0))
+                .chain(jumps.map(|n| (n, NEAR_EDGE)))
+            {
+                let step = self.center(k).dist(self.center(n));
+                let g = cost[k] + step * (weight(n) + penalty);
                 if (seen[n] != number || g < cost[n]) && g + self.center(n).dist(goal_at) <= budget
                 {
                     seen[n] = number;
@@ -436,7 +534,7 @@ impl Zone {
                 } else {
                     1.0
                 } * self.cell
-                    * self.weight(cells[i]);
+                    * weight(cells[i]);
         }
         let mut corners = vec![start];
         let mut i = 0;
@@ -444,7 +542,7 @@ impl Zone {
             let mut j = i + 1;
             while j + 1 < cells.len()
                 && self
-                    .line_cost(cells[i], cells[j + 1])
+                    .line_cost(cells[i], cells[j + 1], weight)
                     .is_some_and(|c| c <= upto[j + 1] - upto[i] + 1e-6)
             {
                 j += 1;
@@ -457,7 +555,9 @@ impl Zone {
         let mut path: Polyline = vec![from];
         for &k in &corners {
             let p = self.center(k);
-            if p.dist(from) > 2.0 * self.cell && p.dist(to) > 2.0 * self.cell {
+            if (gaps && p.dist(from) > 1e-6 && p.dist(to) > 1e-6)
+                || (p.dist(from) > 2.0 * self.cell && p.dist(to) > 2.0 * self.cell)
+            {
                 path.push(p);
             }
         }
@@ -522,6 +622,21 @@ mod tests {
     }
 
     #[test]
+    fn alternate_route_can_go_around_finished_rows() {
+        let sq = vec![rect(0.0, 0.0, 200.0, 200.0)];
+        let z = zone(&[(&sq, FillRule::EvenOdd)]);
+        let (a, b) = (P::new(50.0, 100.0), P::new(150.0, 100.0));
+        let rows: Vec<_> = (90..=110)
+            .step_by(2)
+            .map(|x| (P::new(x as f64, 65.0), P::new(x as f64, 135.0)))
+            .collect();
+        let route = z.route_avoiding_rows(a, b, 300.0, 0.0, &rows).unwrap();
+        assert_eq!(route.last(), Some(&b));
+        assert!(stays_in(&z, a, &route));
+        assert!(route.iter().any(|p| p.y < 65.0 || p.y > 135.0));
+    }
+
+    #[test]
     fn round_a_hole_not_over_it() {
         // A 20 mm square with a 10 mm hole in the middle.
         let rings = vec![rect(0.0, 0.0, 200.0, 200.0), rect(50.0, 50.0, 150.0, 150.0)];
@@ -580,6 +695,22 @@ mod tests {
         let r = covered.route(a, b, 500.0).unwrap();
         assert!(stays_in(&covered, a, &r));
         assert!(a.dist(r[0]) + polyline_length(&r) < 150.0);
+    }
+
+    #[test]
+    fn short_hops_can_join_three_islands_without_crossing_a_wide_gap() {
+        let rings = vec![
+            rect(0.0, 0.0, 20.0, 30.0),
+            rect(25.0, 0.0, 45.0, 30.0),
+            rect(50.0, 0.0, 70.0, 30.0),
+        ];
+        let z = zone(&[(&rings, FillRule::EvenOdd)]);
+        let (a, b) = (P::new(8.0, 15.0), P::new(62.0, 15.0));
+        assert!(z.route_multi(a, b, 200.0, 3.0).is_none());
+        let path = z.route_multi(a, b, 200.0, 8.0).unwrap();
+        assert_eq!(path.last(), Some(&b));
+        assert!(path.iter().any(|p| p.x >= 25.0 && p.x <= 45.0));
+        assert!(z.route_multi(a, b, 45.0, 8.0).is_none());
     }
 
     #[test]

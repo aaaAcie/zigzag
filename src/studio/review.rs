@@ -629,7 +629,7 @@ pub fn turn_controls(
         });
     })
     .response
-    .on_disabled_hover_text("This was in another document");
+    .on_disabled_hover_text(crate::locale::tr("This was in another document").into_owned());
     out
 }
 
@@ -1414,7 +1414,7 @@ impl Studio {
                                     .margin(egui::Margin::ZERO)
                                     .font(egui::FontId::proportional(FIELD_PT))
                                     .hint_text(
-                                        egui::RichText::new("Add a comment…")
+                                        egui::RichText::new(crate::locale::tr("Add a comment…").into_owned())
                                             .color(hint_color(pal)),
                                     )
                                     .desired_rows(1)
@@ -1857,9 +1857,10 @@ impl Studio {
         let p = painter.with_clip_rect(body.intersect(painter.clip_rect()));
         let (hw, hh) = self.hoop_dims();
         let cloth = self.doc.settings.cloth;
-        canvas::draw_hoop(&p, body, view, hw, hh, "", false, color32(cloth));
+        let finished = self.view_tools.stitch_view == canvas::StitchView::Finished;
+        canvas::draw_hoop(&p, body, view, hw, hh, "", false, color32(cloth), finished);
         let opts = DrawOptions {
-            show_jumps: self.prefs.show_jumps,
+            show_jumps: self.prefs.show_jumps && !finished,
             limit: usize::MAX,
             thread_mm: 0.4,
             view: self.view_tools.stitch_view,
@@ -2332,7 +2333,7 @@ mod tests {
         let mut h = studio();
         h.state_mut().dock.reveal(crate::dock::PanelId::Agent);
         h.run_steps(5);
-        h.get_by_label("Annotate").click();
+        h.get_by_label(crate::locale::tr("Annotate").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().review.annotating);
         // On the sun.
@@ -2359,7 +2360,7 @@ mod tests {
             "on the sun"
         );
         assert!(h.state().review.editing.is_some(), "written at once");
-        h.get_by_label("Comment").type_text("make the rays longer");
+        h.get_by_label(crate::locale::tr("Comment").as_ref()).type_text("make the rays longer");
         h.key_press(Key::Enter);
         h.run_steps(3);
         assert!(h.state().review.editing.is_none());
@@ -2424,7 +2425,7 @@ mod tests {
         }
         h.state_mut().review.editing = None;
         h.run_steps(3);
-        h.get_by_label("Annotating · 3");
+        h.get_by_label(crate::locale::tr("Annotating · 3").as_ref());
         // Click a marker: selected (no comment box), and Delete takes it.
         let (rect, id) = (h.state().canvas_rect, h.state().review.notes[1].id);
         let at = bubble(h.state().note_tip(rect, &h.state().review.notes[1]), BUBBLE).center();
@@ -2449,18 +2450,18 @@ mod tests {
             h.state().selected.is_none(),
             "no object was deleted instead"
         );
-        h.get_by_label("Annotating · 2");
+        h.get_by_label(crate::locale::tr("Annotating · 2").as_ref());
         // Hide them, show them.
-        h.get_by_label("Hide Comments").click();
+        h.get_by_label(crate::locale::tr("Hide Comments").as_ref()).click();
         h.run_steps(2);
         assert!(h.state().review.hidden);
-        h.get_by_label("Show Comments").click();
+        h.get_by_label(crate::locale::tr("Show Comments").as_ref()).click();
         h.run_steps(2);
         // Nothing selected: the bin takes them all.
-        h.get_by_label("Delete All Comments").click();
+        h.get_by_label(crate::locale::tr("Delete All Comments").as_ref()).click();
         h.run_steps(2);
         assert!(h.state().review.notes.is_empty());
-        h.get_by_label("Stop Annotating").click();
+        h.get_by_label(crate::locale::tr("Stop Annotating").as_ref()).click();
         h.run_steps(2);
         assert!(!h.state().review.annotating);
         assert!(h.query_by_label_contains("Annotating ·").is_none());
@@ -2508,19 +2509,19 @@ mod tests {
         h.state_mut().review.editing = None;
         h.run_steps(3);
         // Collapsed: just how many.
-        h.get_by_label("2 comments");
-        assert!(h.query_by_label("longer rays").is_none());
-        h.get_by_label("2 comments").click();
+        h.get_by_label(crate::locale::tr("2 comments").as_ref());
+        assert!(h.query_by_label(crate::locale::tr("longer rays").as_ref()).is_none());
+        h.get_by_label(crate::locale::tr("2 comments").as_ref()).click();
         h.run_steps(3);
-        h.get_by_label("longer rays");
-        h.get_by_label("thicker swoosh");
-        h.query_all_by_label("Remove Note").next().unwrap().click();
+        h.get_by_label(crate::locale::tr("longer rays").as_ref());
+        h.get_by_label(crate::locale::tr("thicker swoosh").as_ref());
+        h.query_all_by_label(crate::locale::tr("Remove Note").as_ref()).next().unwrap().click();
         h.run_steps(3);
-        h.get_by_label("1 comment");
-        assert!(h.query_by_label("longer rays").is_none());
-        h.get_by_label("1 comment").click();
+        h.get_by_label(crate::locale::tr("1 comment").as_ref());
+        assert!(h.query_by_label(crate::locale::tr("longer rays").as_ref()).is_none());
+        h.get_by_label(crate::locale::tr("1 comment").as_ref()).click();
         h.run_steps(3);
-        assert!(h.query_by_label("thicker swoosh").is_none(), "folded again");
+        assert!(h.query_by_label(crate::locale::tr("thicker swoosh").as_ref()).is_none(), "folded again");
     }
 
     #[test]
@@ -2614,22 +2615,22 @@ mod tests {
         assert_eq!(t.end, Some(1));
         assert!(t.after.is_some(), "it changed the design");
         // Under the turn: Before shows the design as it was, over the canvas.
-        h.get_by_label("Before").click();
+        h.get_by_label(crate::locale::tr("Before").as_ref()).click();
         h.run_steps(3);
         assert!(matches!(h.state().review.showing, Some(Showing::Before(_))));
-        assert!(h.query_by_label("Show After").is_none(), "no bar over it");
-        h.get_by_label("After").click();
+        assert!(h.query_by_label(crate::locale::tr("Show After").as_ref()).is_none(), "no bar over it");
+        h.get_by_label(crate::locale::tr("After").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().review.showing.is_none());
         // Side by side, then back with Escape.
-        h.get_by_label("Side by Side").click();
+        h.get_by_label(crate::locale::tr("Side by Side").as_ref()).click();
         h.run_steps(3);
         assert!(matches!(
             h.state().review.showing,
             Some(Showing::Compare(_))
         ));
         // Nothing over the panes until one is hovered.
-        assert!(h.query_by_label("Revert to This").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Revert to This").as_ref()).is_none());
         let panes = h.state().review.panes.clone();
         assert_eq!(
             panes.iter().map(|p| p.0).collect::<Vec<_>>(),
@@ -2637,18 +2638,18 @@ mod tests {
         );
         h.hover_at(panes[0].1.center());
         h.run_steps(2);
-        h.get_by_label("Revert to This");
-        assert!(h.query_by_label("Keep This").is_none());
+        h.get_by_label(crate::locale::tr("Revert to This").as_ref());
+        assert!(h.query_by_label(crate::locale::tr("Keep This").as_ref()).is_none());
         h.hover_at(panes[1].1.center());
         h.run_steps(2);
-        h.get_by_label("Keep This");
+        h.get_by_label(crate::locale::tr("Keep This").as_ref());
         // No Revert or Try Again in the row: Before, After, Side by Side.
-        assert!(h.query_by_label("Revert").is_none());
-        assert!(h.query_by_label("Try Again").is_none());
+        assert!(h.query_by_label(crate::locale::tr("Revert").as_ref()).is_none());
+        assert!(h.query_by_label(crate::locale::tr("Try Again").as_ref()).is_none());
         // Revert to This, on the Before pane: as it was, as one undo step.
         h.hover_at(panes[0].1.center());
         h.run_steps(2);
-        h.get_by_label("Revert to This").click();
+        h.get_by_label(crate::locale::tr("Revert to This").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().review.showing.is_none());
         assert_eq!(doc_key(&h.state().doc), was);
@@ -2704,11 +2705,11 @@ mod tests {
             panes.iter().map(|p| p.0).collect::<Vec<_>>(),
             [Pane::Before, Pane::Variant(0), Pane::Variant(1)]
         );
-        assert!(h.query_by_label("Use This").is_none(), "only on hover");
+        assert!(h.query_by_label(crate::locale::tr("Use This").as_ref()).is_none(), "only on hover");
         h.hover_at(panes[0].1.center());
         h.run_steps(2);
-        h.get_by_label("Original");
-        h.get_by_label("Keep Original");
+        h.get_by_label(crate::locale::tr("Original").as_ref());
+        h.get_by_label(crate::locale::tr("Keep Original").as_ref());
         // The agent puts them away and brings them back.
         let r = h
             .state_mut()
@@ -2724,8 +2725,8 @@ mod tests {
         h.run_steps(2);
         h.hover_at(panes[2].1.center());
         h.run_steps(2);
-        h.get_by_label("B · Outlined sun");
-        h.get_by_label("Use This").click();
+        h.get_by_label(crate::locale::tr("B · Outlined sun").as_ref());
+        h.get_by_label(crate::locale::tr("Use This").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().review.showing.is_none());
         let i = h.state().names.iter().position(|n| n == "sun").unwrap();

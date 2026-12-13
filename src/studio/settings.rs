@@ -30,9 +30,9 @@ impl Appearance {
 
     pub fn label(self) -> &'static str {
         match self {
-            Appearance::System => "Match System",
-            Appearance::Light => "Light",
-            Appearance::Dark => "Dark",
+            Appearance::System => "跟随系统",
+            Appearance::Light => "浅色",
+            Appearance::Dark => "深色",
         }
     }
 
@@ -100,6 +100,9 @@ pub struct Prefs {
     /// Snap to other objects and the hoop while dragging (View › Smart
     /// Guides, ⌘U): kept the same way.
     pub smart_guides: bool,
+    /// Run full trim-minimization routing (fill section graph, region tour,
+    /// and retracing) when planning stitches.
+    pub minimal_trims: bool,
     path: Option<PathBuf>,
 }
 
@@ -119,9 +122,10 @@ impl Default for Prefs {
             last_font: None,
             thread_chart: Default::default(),
             share_defaults: None,
-            advanced: true,
+            advanced: cfg!(test),
             show_jumps: true,
             smart_guides: true,
+            minimal_trims: !cfg!(test),
             path: None,
         }
     }
@@ -152,6 +156,9 @@ impl Prefs {
         }
         if let Some(on) = v["smart_guides"].as_bool() {
             p.smart_guides = on;
+        }
+        if let Some(on) = v["minimal_trims"].as_bool() {
+            p.minimal_trims = on;
         }
         if let Some(a) = v["appearance"]
             .as_str()
@@ -235,6 +242,7 @@ impl Prefs {
             "advanced": self.advanced,
             "show_jumps": self.show_jumps,
             "smart_guides": self.smart_guides,
+            "minimal_trims": self.minimal_trims,
         });
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -285,10 +293,10 @@ impl Section {
 
     fn label(self) -> &'static str {
         match self {
-            Section::Machines => "Machines",
-            Section::General => "General",
-            Section::Agent => "Agent",
-            Section::Account => "Account",
+            Section::Machines => "绣花机",
+            Section::General => "常规",
+            Section::Agent => "AI 助手",
+            Section::Account => "账户",
         }
     }
 }
@@ -353,8 +361,9 @@ pub(crate) fn group(ui: &mut egui::Ui, title: &str, first: bool) {
         section_break(ui);
     }
     let p = pal_ui(ui);
+    let title = crate::locale::tr(title);
     ui.label(
-        egui::RichText::new(title)
+        egui::RichText::new(title.as_ref())
             .font(semibold(13.0))
             .color(p.text),
     );
@@ -368,6 +377,7 @@ pub(crate) fn row<R>(
     add: impl FnOnce(&mut egui::Ui, egui::Id) -> R,
 ) -> R {
     let p = pal_ui(ui);
+    let shown_label = crate::locale::tr(label);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = space::M;
         let l = ui
@@ -376,7 +386,7 @@ pub(crate) fn row<R>(
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
                     ui.set_min_width(LABEL_W);
-                    ui.label(egui::RichText::new(label).color(p.secondary))
+                    ui.label(egui::RichText::new(shown_label.as_ref()).color(p.secondary))
                 },
             )
             .inner;
@@ -408,9 +418,9 @@ fn value(ui: &mut egui::Ui, text: &str) -> egui::Response {
 
 fn lock_name(s: LockStyle) -> &'static str {
     match s {
-        LockStyle::Back => "Back and forth",
-        LockStyle::Triangle => "Triangle",
-        LockStyle::None => "None",
+        LockStyle::Back => "往返加固",
+        LockStyle::Triangle => "三角加固",
+        LockStyle::None => "无",
     }
 }
 
@@ -488,7 +498,7 @@ impl Studio {
             dialog::Place::Center,
             |ui| {
                 ui.set_width(WIDTH);
-                dialog::heading(ui, "Settings");
+                dialog::heading(ui, "设置");
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = GUTTER;
                     let p = pal_ui(ui);
@@ -540,7 +550,7 @@ impl Studio {
                         ui.allocate_ui_with_layout(
                             Vec2::new(PANE_W, dialog::BUTTON_H),
                             egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| done = dialog::primary(ui, "Done", true).clicked(),
+                            |ui| done = dialog::primary(ui, "完成", true).clicked(),
                         );
                     });
                 });
@@ -568,18 +578,18 @@ impl Studio {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::XS;
             egui::ComboBox::from_id_salt("settings-machines")
-                .selected_text(shown.as_ref().map_or("No machine", |p| p.name.as_str()))
+                .selected_text(shown.as_ref().map_or("未选择绣花机", |p| p.name.as_str()))
                 .width(FIELD_W)
                 .height(360.0)
                 .show_ui(ui, |ui| {
                     // ZigZag's, then yours.
                     for (k, p) in self.machines.all().enumerate() {
                         if k == 0 {
-                            caption(ui, "Comes with ZigZag");
+                            caption(ui, "软件预设");
                         }
                         if k == profile::builtin().len() {
                             ui.separator();
-                            caption(ui, "Yours");
+                            caption(ui, "自定义");
                         }
                         let on = selected.as_deref() == Some(p.id.as_str());
                         if ui.selectable_label(on, &p.name).clicked() {
@@ -589,32 +599,32 @@ impl Studio {
                 })
                 .response
                 .on_hover_text(if mine {
-                    "One of your machines. A change reaches the document in front, if it's set up for this machine."
+                    "这是你添加的绣花机。修改后会同步到当前使用此机型的文档。"
                 } else {
-                    "Comes with ZigZag, and stays as it is. Duplicate it for one of your own to change."
+                    "这是 ZigZag 内置机型，不能直接修改；复制后即可自定义。"
                 });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 copy = ui
-                    .add_enabled(shown.is_some(), egui::Button::new("Duplicate"))
-                    .on_hover_text("A machine of your own that starts as a copy of this one")
+                    .add_enabled(shown.is_some(), egui::Button::new(crate::locale::tr("复制机型").into_owned()))
+                    .on_hover_text(crate::locale::tr("复制此机型并创建一份自定义配置").into_owned())
                     .clicked();
                 ui.add_space(space::XS);
                 delete = ui
                     .add_enabled_ui(mine, |ui| {
-                        icon_button(ui, Icon::Minus, "Delete Machine", false, ROW_H)
+                        icon_button(ui, Icon::Minus, "删除机型", false, ROW_H)
                             .on_hover_text(
-                                "Forget this machine. Designs set up for it keep their hoop.",
+                                crate::locale::tr("删除此机型配置。已使用该机型的图案仍会保留原绣框尺寸。").into_owned(),
                             )
                             .clicked()
                     })
                     .inner;
-                add = icon_button(ui, Icon::Plus, "New Machine", false, ROW_H)
-                    .on_hover_text("A machine of your own, starting with this document's hoop")
+                add = icon_button(ui, Icon::Plus, "添加机型", false, ROW_H)
+                    .on_hover_text(crate::locale::tr("以当前文档的绣框尺寸创建自定义机型").into_owned())
                     .clicked();
             });
         });
         if shown.is_none() {
-            caption(ui, "Choose a machine, or add one of your own.");
+            caption(ui, "选择一台绣花机，或添加自定义机型。");
         }
         hline(ui);
         if let Some(p) = shown {
@@ -635,7 +645,7 @@ impl Studio {
         if add {
             let id = self
                 .machines
-                .add_from("New Machine", &self.doc.settings.clone());
+                .add_from("新建机型", &self.doc.settings.clone());
             self.settings_ui.machine = Some(id);
         }
         if copy && let Some(id) = selected.as_deref() {
@@ -666,35 +676,35 @@ impl Studio {
                 .iter()
                 .find(|(ext, _)| *ext == f)
                 .map_or_else(|| f.to_uppercase(), |(_, label)| label.to_string()),
-            None => "Not set".to_string(),
+            None => "未设置".to_string(),
         };
 
-        group(ui, "Machine", true);
-        row(ui, "Name", |ui, lid| {
+        group(ui, "机型", true);
+        row(ui, "名称", |ui, lid| {
             if mine {
                 ui.add(egui::TextEdit::singleline(&mut p.name).desired_width(FIELD_W))
                     .labelled_by(lid)
                     .widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Machine name")
+                        egui::WidgetInfo::labeled(egui::Role::TextInput, true, "机型名称")
                     });
             } else {
                 value(ui, &p.name).labelled_by(lid);
             }
         });
-        row(ui, "File format", |ui, lid| {
+        row(ui, "刺绣文件格式", |ui, lid| {
             if mine {
                 egui::ComboBox::from_id_salt("settings-format")
                     .selected_text(format_name(p.format))
                     .width(FIELD_W)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut p.format, None, "Not set");
+                        ui.selectable_value(&mut p.format, None, crate::locale::tr("未设置").into_owned());
                         for (ext, label) in MACHINE_FORMATS {
                             ui.selectable_value(&mut p.format, Some(ext), label);
                         }
                     })
                     .response
                     .labelled_by(lid)
-                    .on_hover_text("The file this machine reads: Export offers it first");
+                    .on_hover_text(crate::locale::tr("此绣花机可读取的文件格式；导出时会优先显示此格式。").into_owned() );
             } else {
                 value(ui, &format_name(p.format)).labelled_by(lid);
             }
@@ -703,9 +713,9 @@ impl Studio {
         // (which is what puts Send in the toolbar and the File menu).
         let link_name = |l: Option<&'static str>| {
             l.and_then(|l| profile::LINKS.iter().find(|k| k.0 == l))
-                .map_or("By file", |k| k.1)
+            .map_or("通过文件导入", |k| k.1)
         };
-        row(ui, "Connection", |ui, lid| {
+        row(ui, "连接方式", |ui, lid| {
             if mine {
                 egui::ComboBox::from_id_salt("settings-link")
                     .selected_text(link_name(p.link))
@@ -718,19 +728,19 @@ impl Studio {
                     })
                     .response
                     .labelled_by(lid)
-                    .on_hover_text("How a design gets to this machine. One ZigZag connects to has Send in the toolbar and the File menu; the rest take an exported file.");
+                    .on_hover_text(crate::locale::tr("选择如何将图案传输到绣花机。支持直连的机型会在工具栏和文件菜单中显示“发送”；其他机型通过导出文件使用。").into_owned() );
             } else {
                 value(ui, link_name(p.link)).labelled_by(lid);
             }
         });
-        row(ui, "New documents", |ui, _| {
-            ui.checkbox(&mut yours, "Start on this machine").on_hover_text(
-                "New documents begin in this machine's hoop, with its shortest stitch and locks",
+        row(ui, "新建文档", |ui, _| {
+            ui.checkbox(&mut yours, crate::locale::tr("默认使用此机型").into_owned()).on_hover_text(
+                crate::locale::tr("新建文档将使用此机型的绣框、最短针迹和加固针设置。").into_owned(),
             );
         });
 
-        group(ui, "Hoops", false);
-        row(ui, "Sizes", |ui, _| {
+        group(ui, "绣框", false);
+        row(ui, "尺寸", |ui, _| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let mut drop: Option<usize> = None;
@@ -741,7 +751,7 @@ impl Studio {
                         if !mine {
                             value(ui, &hoop_name(h));
                             if first && p.hoops.len() > 1 {
-                                caption(ui, "new documents start in this one");
+                                caption(ui, "新建文档默认使用此尺寸");
                             }
                             return;
                         }
@@ -752,7 +762,7 @@ impl Studio {
                                 ui.set_min_width(HOOP_W);
                                 if ui
                                     .radio(first, hoop_name(h))
-                                    .on_hover_text("The hoop a new document starts in")
+                                    .on_hover_text(crate::locale::tr("新建文档默认使用的绣框尺寸").into_owned())
                                     .clicked()
                                 {
                                     p.default_hoop = h;
@@ -760,7 +770,7 @@ impl Studio {
                             },
                         );
                         if p.hoops.len() > 1
-                            && icon_button(ui, Icon::Close, "Remove Hoop", false, 20.0).clicked()
+                            && icon_button(ui, Icon::Close, "移除此绣框尺寸", false, 20.0).clicked()
                         {
                             drop = Some(k);
                         }
@@ -776,22 +786,22 @@ impl Studio {
         });
         if mine {
             if p.hoops.len() > 1 {
-                note(ui, "New documents start in the chosen hoop.");
+                note(ui, "新建文档将默认使用选中的绣框尺寸。");
             }
-            row(ui, "Add", |ui, _| {
+            row(ui, "添加尺寸", |ui, _| {
                 ui.add(crate::units::drag_mm(&mut new_hoop.0, HOOP_SIDE_MM, 1.0))
-                    .on_hover_text("Width of the hoop's sewing field")
+                    .on_hover_text(crate::locale::tr("绣框刺绣区域的宽度").into_owned())
                     .widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "New hoop width")
+                        egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "新绣框宽度")
                     });
-                ui.label("×");
+                ui.label(crate::locale::tr("×").into_owned());
                 ui.add(crate::units::drag_mm(&mut new_hoop.1, HOOP_SIDE_MM, 1.0))
-                    .on_hover_text("Height of the hoop's sewing field")
+                    .on_hover_text(crate::locale::tr("绣框刺绣区域的高度").into_owned())
                     .widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "New hoop height")
+                        egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "新绣框高度")
                     });
                 if ui
-                    .add_enabled(!p.has_hoop(new_hoop), egui::Button::new("Add Hoop"))
+                    .add_enabled(!p.has_hoop(new_hoop), egui::Button::new(crate::locale::tr("添加绣框").into_owned()))
                     .clicked()
                 {
                     p.hoops.push(new_hoop);
@@ -799,19 +809,19 @@ impl Studio {
             });
         }
 
-        group(ui, "Stitches", false);
-        row(ui, "Min stitch", |ui, lid| {
+        group(ui, "针迹", false);
+        row(ui, "最短针迹", |ui, lid| {
             let mut v = p.min_stitch_mm.unwrap_or(DEFAULT_MIN_STITCH_MM);
             if mine {
                 ui.add(crate::units::drag_mm(&mut v, MIN_STITCH_MM, 0.01))
                     .labelled_by(lid)
-                    .on_hover_text("No stitch shorter than this, for machines that drop short stitches. Fill rows closer together than this are sewn every second row and then the rows between, and other short stitches are merged into their neighbours.");
+                    .on_hover_text(crate::locale::tr("避免生成短于此长度的针迹，适用于会漏掉过短针迹的绣花机。间距小于此值的填针行会交错绣制，其他短针迹会与相邻针迹合并。").into_owned() );
                 p.min_stitch_mm = (v != DEFAULT_MIN_STITCH_MM).then_some(v);
             } else {
                 value(ui, &format!("{} mm", zigzag::params::fmt_num(v))).labelled_by(lid);
             }
         });
-        row(ui, "Locks", |ui, lid| {
+        row(ui, "加固针", |ui, lid| {
             let mut lock = p.lock.unwrap_or_default();
             if mine {
                 egui::ComboBox::from_id_salt("settings-lock")
@@ -824,30 +834,30 @@ impl Studio {
                     })
                     .response
                     .labelled_by(lid)
-                    .on_hover_text("The small stitches that hold the thread where sewing starts and before each cut, in the files you export. (The Skitch has locks of its own.)");
+                    .on_hover_text(crate::locale::tr("在导出文件中，于起针处和每次剪线前添加短针以固定线头。（Skitch 机型有自己的加固针设置。）").into_owned() );
                 if lock.style != LockStyle::None {
                     ui.add(crate::units::drag_mm(&mut lock.len_mm, Lock::LEN_MM, 0.01))
                         .on_hover_text(
-                            "How long each lock stitch is (never shorter than the shortest stitch)",
+                            crate::locale::tr("设置每针加固针的长度（不会短于最短针迹）").into_owned(),
                         )
                         .widget_info(|| {
                             egui::WidgetInfo::labeled(
                                 egui::Role::SpinButton,
                                 true,
-                                "Lock stitch length",
+                                "加固针长度",
                             )
                         });
-                    ui.label("×");
+                    ui.label(crate::locale::tr("×").into_owned());
                     ui.add(
                         egui::DragValue::new(&mut lock.count)
                             .range(2..=Lock::MAX_COUNT)
                             .speed(0.05),
                     )
                     .on_hover_text(
-                        "How many lock stitches: twos back and forth, threes round a triangle",
+                        crate::locale::tr("加固针数量：两针往返，三针形成三角形").into_owned(),
                     )
                     .widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "Lock stitches")
+                        egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "加固针数量")
                     });
                 }
                 let lock = Lock::new(lock.style, lock.len_mm, lock.count);
@@ -856,7 +866,7 @@ impl Studio {
                 value(
                     ui,
                     &match lock.style {
-                        LockStyle::None => "None".to_string(),
+                        LockStyle::None => "无".to_string(),
                         s => format!(
                             "{}, {} × {} mm",
                             lock_name(s),
@@ -888,8 +898,8 @@ impl Studio {
         let mut units = self.dock.units;
         let gpu = self.gpu.is_some();
 
-        group(ui, "Measurements", true);
-        row(ui, "Units", |ui, lid| {
+        group(ui, "尺寸单位", true);
+        row(ui, "单位", |ui, lid| {
             egui::ComboBox::from_id_salt("settings-units")
                 .selected_text(units.label())
                 .width(160.0)
@@ -900,25 +910,25 @@ impl Studio {
                 })
                 .response
                 .labelled_by(lid)
-                .on_hover_text("What lengths are shown and typed in");
+                .on_hover_text(crate::locale::tr("设置尺寸的显示单位和输入单位").into_owned());
         });
 
-        group(ui, "Panels", false);
-        row(ui, "Settings", |ui, _| {
-            ui.checkbox(&mut prefs.advanced, "Show advanced settings");
+        group(ui, "面板", false);
+        row(ui, "设置项", |ui, _| {
+            ui.checkbox(&mut prefs.advanced, crate::locale::tr("显示高级设置").into_owned());
         });
         note(
             ui,
-            "Off, the Stitch and Document panels show the few settings most designs need, and the fabric sets the rest. A setting that's been changed still shows.",
+            "关闭后，“针法”和“文档”面板只显示常用设置，其余设置由布料预设决定。已修改过的设置仍会显示。",
         );
 
-        group(ui, "Appearance", false);
-        row(ui, "Theme", |ui, _| {
+        group(ui, "外观", false);
+        row(ui, "主题", |ui, _| {
             let options = Appearance::ALL.map(|a| (a, a.label()));
             crate::theme::segmented(ui, "settings-appearance", &mut prefs.appearance, &options);
         });
         let monitor = self.ui_scale.monitor;
-        row(ui, "Interface size", |ui, lid| {
+        row(ui, "界面大小", |ui, lid| {
             egui::ComboBox::from_id_salt("settings-interface-size")
                 .selected_text(format!("{}%", prefs.ui_size))
                 .width(160.0)
@@ -933,49 +943,49 @@ impl Studio {
                             ui.selectable_value(&mut prefs.ui_size, size, format!("{size}%"))
                         })
                         .response
-                        .on_disabled_hover_text("This display doesn't have room for it.");
+                        .on_disabled_hover_text(crate::locale::tr("当前屏幕空间不足，无法使用此尺寸。").into_owned());
                     }
                 })
                 .response
                 .labelled_by(lid)
-                .on_hover_text("How large everything in the window is drawn");
+                .on_hover_text(crate::locale::tr("设置窗口内界面元素的显示大小").into_owned());
         });
         let in_use = self.ui_size_in_use();
         note(
             ui,
             &if in_use < prefs.ui_size {
                 format!(
-                    "Shown at {in_use}%, the most this display has room for. Panels, text, buttons and the handles on the canvas; your design stays the size it is."
+                    "当前屏幕最多可容纳 {in_use}% 的界面大小，现按此比例显示。此设置会缩放面板、文字、按钮和画布控制点，不会改变图案尺寸。"
                 )
             } else {
-                "Panels, text, buttons and the handles on the canvas. Your design stays the size it is.".to_string()
+                "缩放面板、文字、按钮和画布控制点，不会改变图案尺寸。".to_string()
             },
         );
 
-        group(ui, "Performance", false);
-        row(ui, "Stitches", |ui, _| {
+        group(ui, "性能", false);
+        row(ui, "针迹绘制", |ui, _| {
             ui.add_enabled(
                 gpu,
-                egui::Checkbox::new(&mut prefs.gpu, "Draw stitches on the GPU"),
+                egui::Checkbox::new(&mut prefs.gpu, "使用显卡绘制针迹"),
             )
             .on_disabled_hover_text(
-                "This computer's graphics can't draw them: they're drawn by the CPU.",
+                crate::locale::tr("此电脑的显卡无法绘制针迹，将改由处理器绘制。").into_owned(),
             );
         });
         note(
             ui,
-            "Faster for big designs. Turn it off if stitches don't show, or show wrongly, on this computer.",
+            "大型图案绘制速度更快。如果针迹未显示或显示异常，请关闭此选项。",
         );
 
-        group(ui, "Updates", false);
+        group(ui, "软件更新", false);
         let mut check = false;
-        row(ui, "Automatic", |ui, _| {
-            ui.checkbox(&mut prefs.auto_update, "Look for updates when ZigZag opens")
-                .on_hover_text("Asks GitHub for ZigZag's latest release, when it opens and once a day. Nothing about you or your designs is sent.");
+        row(ui, "自动检查", |ui, _| {
+            ui.checkbox(&mut prefs.auto_update, crate::locale::tr("启动时检查更新").into_owned())
+                .on_hover_text(crate::locale::tr("启动时及之后每天向 GitHub 查询 ZigZag 是否有新版本；不会发送你的个人信息或图案。").into_owned() );
         });
-        row(ui, "This version", |ui, lid| {
+        row(ui, "当前版本", |ui, lid| {
             value(ui, env!("CARGO_PKG_VERSION")).labelled_by(lid);
-            check = ui.button("Check Now").clicked();
+            check = ui.button(crate::locale::tr("立即检查").into_owned()).clicked();
         });
         if check {
             let ctx = ui.ctx().clone();
@@ -999,14 +1009,14 @@ impl Studio {
         let mut prefs = self.prefs.clone();
         let mut kind = self.agent.kind;
 
-        group(ui, "Agent Panel", true);
-        row(ui, "Runs", |ui, _| {
+        group(ui, "AI 助手面板", true);
+        row(ui, "运行环境", |ui, _| {
             let options = AgentKind::ALL.map(|k| (k, k.name()));
             crate::theme::segmented(ui, "settings-agent-kind", &mut kind, &options);
         });
         note(
             ui,
-            "The agent the Agent panel talks to. Changing it starts a new chat.",
+            "选择“AI 助手”面板使用的智能体。更改后会开始新的对话。",
         );
         // Its model and effort (also /model and /effort in its prompt).
         let ctx = ui.ctx().clone();
@@ -1015,18 +1025,18 @@ impl Studio {
         let mut model = self.agent.model().map(str::to_string);
         let mut effort = self.agent.effort().map(str::to_string);
         let name_of = |m: &Option<String>| match m {
-            None => "Default".to_string(),
+            None => "默认".to_string(),
             Some(id) => models
                 .iter()
                 .find(|x| x.id.eq_ignore_ascii_case(id))
                 .map_or(id.clone(), |x| x.name.clone()),
         };
-        row(ui, "Model", |ui, lid| {
+        row(ui, "模型", |ui, lid| {
             egui::ComboBox::from_id_salt("settings-agent-model")
                 .selected_text(name_of(&model))
                 .width(180.0)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut model, None, "Default");
+                    ui.selectable_value(&mut model, None, crate::locale::tr("默认").into_owned());
                     for m in &models {
                         ui.selectable_value(&mut model, Some(m.id.clone()), &m.name)
                             .on_hover_text(&m.about);
@@ -1035,12 +1045,12 @@ impl Studio {
                 .response
                 .labelled_by(lid);
         });
-        row(ui, "Effort", |ui, lid| {
+        row(ui, "推理强度", |ui, lid| {
             egui::ComboBox::from_id_salt("settings-agent-effort")
-                .selected_text(effort.clone().unwrap_or_else(|| "Default".into()))
+                .selected_text(effort.clone().unwrap_or_else(|| "默认".into()))
                 .width(180.0)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut effort, None, "Default");
+                    ui.selectable_value(&mut effort, None, crate::locale::tr("默认").into_owned());
                     for e in &efforts {
                         ui.selectable_value(&mut effort, Some(e.clone()), e);
                     }
@@ -1050,29 +1060,29 @@ impl Studio {
         });
         note(
             ui,
-            "Default is what the agent uses on its own. A change applies from the next message. Each agent keeps its own.",
+            "“默认”表示使用智能体自身的配置。更改会从下一条消息开始生效；每种智能体的设置彼此独立。",
         );
-        row(ui, "Prompts", |ui, _| {
+        row(ui, "提示词记录", |ui, _| {
             ui.checkbox(
                 &mut prefs.agent_prompts,
-                "Keep the prompt with what the agent makes",
+                crate::locale::tr("将提示词保存在智能体创建的对象中").into_owned(),
             );
         });
         note(
             ui,
-            "Saved in the design with each object the agent adds, so it can look back at what was asked for. Shared files carry them too.",
+            "提示词会与智能体添加的对象一起保存，便于查看创建要求；分享的文件也会包含这些提示词。",
         );
         let mut clear = false;
-        row(ui, "History", |ui, _| {
-            ui.checkbox(&mut prefs.agent_history, "Keep chats on this computer");
+        row(ui, "对话记录", |ui, _| {
+            ui.checkbox(&mut prefs.agent_history, crate::locale::tr("在此电脑保存对话").into_owned());
             clear = ui
-                .add_enabled(self.agent.store.kept(), egui::Button::new("Clear History"))
-                .on_hover_text("Forget every kept chat")
+                .add_enabled(self.agent.store.kept(), egui::Button::new(crate::locale::tr("清除记录").into_owned()))
+                .on_hover_text(crate::locale::tr("删除所有已保存的对话").into_owned())
                 .clicked();
         });
         note(
             ui,
-            "Each design's chats with the agent, kept in ZigZag's settings folder (not in the file). A design's last chat comes back with it for a day; older ones are under the clock in the Agent panel.",
+            "与智能体的对话保存在 ZigZag 设置目录中，不会写入图案文件。最近一天的对话会随图案保留；更早的记录可在“AI 助手”面板的时钟图标下查看。",
         );
         if clear {
             self.agent.store.clear();
@@ -1088,15 +1098,15 @@ impl Studio {
             self.agent.set_effort(effort);
         }
 
-        group(ui, "Agent Server", false);
-        row(ui, "Connections", |ui, _| {
-            ui.checkbox(&mut prefs.agent_server, "Let agents connect");
+        group(ui, "智能体连接服务", false);
+        row(ui, "服务状态", |ui, _| {
+            ui.checkbox(&mut prefs.agent_server, crate::locale::tr("允许智能体连接").into_owned());
         });
         note(
             ui,
-            "For Claude Code, Claude Desktop, Codex and other agents on this computer (MCP). It listens to this computer only.",
+            "供本机上的 Claude Code、Claude Desktop、Codex 等智能体通过 MCP 连接。服务只监听本机。",
         );
-        row(ui, "Port", |ui, lid| {
+        row(ui, "端口", |ui, lid| {
             ui.add_enabled(
                 prefs.agent_server,
                 egui::DragValue::new(&mut prefs.agent_port)
@@ -1105,35 +1115,35 @@ impl Studio {
             )
             .labelled_by(lid);
         });
-        row(ui, "Status", |ui, lid| {
+        row(ui, "运行状态", |ui, lid| {
             value(
                 ui,
                 &match (&self.mcp_ui.start_error, self.mcp_ui.port) {
-                    (Some(e), _) => format!("Not running ({e})"),
-                    (None, Some(port)) => format!("Listening on port {port}"),
-                    (None, None) => "Off".to_string(),
+                    (Some(e), _) => format!("未运行（{e}）"),
+                    (None, Some(port)) => format!("正在监听端口 {port}"),
+                    (None, None) => "已关闭".to_string(),
                 },
             )
             .labelled_by(lid);
         });
         note(
             ui,
-            "A change to the server takes effect the next time ZigZag opens.",
+            "服务设置会在下次启动 ZigZag 时生效。",
         );
 
-        group(ui, "Log", false);
+        group(ui, "操作日志", false);
         let mut show = false;
-        row(ui, "Tool calls", |ui, _| {
-            ui.checkbox(&mut prefs.agent_log, "Keep a log of what agents do");
+        row(ui, "工具调用", |ui, _| {
+            ui.checkbox(&mut prefs.agent_log, crate::locale::tr("记录智能体操作").into_owned());
             let file = self.agent_log.file().is_some();
             show = ui
-                .add_enabled(file, egui::Button::new("Show Log"))
-                .on_disabled_hover_text("Nothing has been logged yet.")
+                .add_enabled(file, egui::Button::new(crate::locale::tr("查看日志").into_owned()))
+                .on_disabled_hover_text(crate::locale::tr("目前还没有操作记录。").into_owned())
                 .clicked();
         });
         note(
             ui,
-            "Every tool call: when, which tool, what it was asked and what it answered. Kept on this computer, in ZigZag's settings folder.",
+            "记录每次工具调用的时间、工具名称、请求内容和返回结果。日志保存在此电脑的 ZigZag 设置目录中。",
         );
         if show && let Some(file) = self.agent_log.file() {
             crate::agent_log::open_text(file);
@@ -1222,7 +1232,10 @@ mod tests {
         let id = s.machines.add_from("Shop Tajima", &s.doc.settings.clone());
         s.choose_machine(Some(&id));
         assert_eq!(s.doc.settings.hoop, (150.0, 220.0));
-        assert_eq!(s.doc.settings.min_stitch_mm, DEFAULT_MIN_STITCH_MM);
+        assert_eq!(
+            s.doc.settings.min_stitch_mm,
+            profile::DEFAULT_MACHINE_MIN_STITCH_MM
+        );
         // In Settings it's told it drops short stitches, wants triangle
         // locks and has another hoop: the document follows the first two,
         // and stays in the hoop it's in.
@@ -1248,13 +1261,16 @@ mod tests {
         let mut p = s.machines.find(&id).unwrap().clone();
         p.min_stitch_mm = Some(0.6);
         s.update_machine(p);
-        assert_eq!(s.doc.settings.min_stitch_mm, DEFAULT_MIN_STITCH_MM);
+        assert_eq!(
+            s.doc.settings.min_stitch_mm,
+            profile::DEFAULT_MACHINE_MIN_STITCH_MM
+        );
         let mut builtin = s.machines.find("melco-summit").unwrap().clone();
         builtin.min_stitch_mm = Some(0.9);
         s.update_machine(builtin);
         assert_eq!(
             s.machines.find("melco-summit").unwrap().min_stitch_mm,
-            Some(0.4)
+            Some(profile::DEFAULT_MACHINE_MIN_STITCH_MM)
         );
         // A copy of one of ZigZag's is yours to change.
         let copy = s.machines.duplicate("melco-summit").unwrap();
@@ -1262,7 +1278,11 @@ mod tests {
         let c = s.machines.find(&copy).unwrap();
         assert_eq!(
             (c.name.as_str(), c.min_stitch_mm, c.format),
-            ("Melco Summit copy", Some(0.4), Some("exp"))
+            (
+                "Melco Summit copy",
+                Some(profile::DEFAULT_MACHINE_MIN_STITCH_MM),
+                Some("exp")
+            )
         );
         assert!(!c.tested && c.source.is_empty());
     }

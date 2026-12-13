@@ -244,7 +244,7 @@ impl Studio {
                             let p = crate::theme::pal_ui(ui);
                             crate::theme::keep_together(ui, "smoothness", |ui| {
                                 ui.label(
-                                    egui::RichText::new("Smoothness")
+                                    egui::RichText::new(crate::locale::tr("Smoothness").into_owned())
                                         .size(12.0)
                                         .color(p.secondary),
                                 );
@@ -253,7 +253,7 @@ impl Studio {
                                         .show_value(false),
                                 )
                                 .on_hover_text(
-                                    "How far a stroke may move the path to smooth it: right for smoother, left to stay closer",
+                                    crate::locale::tr("How far a stroke may move the path to smooth it: right for smoother, left to stay closer").into_owned(),
                                 );
                             });
                         });
@@ -448,7 +448,7 @@ impl Studio {
             ui.horizontal(|ui| {
                 let p = crate::theme::pal_ui(ui);
                 ui.label(
-                    egui::RichText::new("Fewer points")
+                    egui::RichText::new(crate::locale::tr("Fewer points").into_owned())
                         .size(12.0)
                         .color(p.secondary),
                 );
@@ -458,19 +458,19 @@ impl Studio {
                             .show_value(false)
                             .step_by(1.0),
                     )
-                    .on_hover_text("Left for fewer points, right to keep closer to the original");
+                    .on_hover_text(crate::locale::tr("Left for fewer points, right to keep closer to the original").into_owned());
                 if r.changed() {
                     d.auto = false;
                 }
                 ui.label(
-                    egui::RichText::new("More detail")
+                    egui::RichText::new(crate::locale::tr("More detail").into_owned())
                         .size(12.0)
                         .color(p.secondary),
                 );
             });
             if ui
                 .checkbox(&mut d.auto, "Auto-Simplify")
-                .on_hover_text("The level for the selection's size")
+                .on_hover_text(crate::locale::tr("The level for the selection's size").into_owned())
                 .changed()
                 && d.auto
             {
@@ -564,7 +564,7 @@ impl Studio {
         let found = d.found.map(|f| f.1).unwrap_or_default();
         let (mut ok, mut cancel) = (false, false);
         let mut open = true;
-        egui::Window::new("Clean Up")
+        egui::Window::new(crate::locale::tr("Clean Up").into_owned())
             .title_frame(crate::theme::title_frame(ctx))
             .open(&mut open)
             .resizable(false)
@@ -582,10 +582,10 @@ impl Studio {
                     &mut d.opt.stray,
                     format!("Stray points{}", count(found.stray)),
                 )
-                .on_hover_text("Objects with only one point, or no size at all");
+                .on_hover_text(crate::locale::tr("Objects with only one point, or no size at all").into_owned());
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut d.opt.specks, "Objects smaller than")
-                        .on_hover_text("Too small to sew: they stitch as a knot");
+                    ui.checkbox(&mut d.opt.specks, crate::locale::tr("Objects smaller than").into_owned())
+                        .on_hover_text(crate::locale::tr("Too small to sew: they stitch as a knot").into_owned());
                     let mut mm = d.opt.speck / 10.0;
                     if ui
                         .add_enabled(
@@ -603,7 +603,7 @@ impl Studio {
                     format!("Extra points{}", count(found.points)),
                 )
                 .on_hover_text(
-                    "Points on top of each other, and points in the middle of straight lines",
+                    crate::locale::tr("Points on top of each other, and points in the middle of straight lines").into_owned(),
                 );
                 ui.add_space(space::S);
                 ui.allocate_ui_with_layout(
@@ -614,12 +614,12 @@ impl Studio {
                         ok = ui
                             .add_enabled(
                                 found.total() > 0,
-                                egui::Button::new(egui::RichText::new("OK").color(Color32::WHITE))
+                                egui::Button::new(egui::RichText::new(crate::locale::tr("OK").into_owned()).color(Color32::WHITE))
                                     .fill(accent),
                             )
                             .clicked()
                             || (found.total() > 0 && ui.input(|i| i.key_pressed(Key::Enter)));
-                        cancel = ui.button("Cancel").clicked()
+                        cancel = ui.button(crate::locale::tr("Cancel").into_owned()).clicked()
                             || ui.input(|i| i.key_pressed(Key::Escape));
                     },
                 );
@@ -766,7 +766,7 @@ mod tests {
     fn the_brush_slot_holds_the_clean_up_tools() {
         let mut h = studio();
         // Hold the Brush down: its group's flyout.
-        let brush = h.get_by_label("Brush").rect().center();
+        let brush = h.get_by_label(crate::locale::tr("Brush").as_ref()).rect().center();
         h.hover_at(brush);
         h.run_steps(1);
         h.drag_at(brush);
@@ -774,7 +774,7 @@ mod tests {
         for name in ["Brush Tool", "Smooth Tool", "Path Eraser Tool", "Join Tool"] {
             h.get_by_label(name);
         }
-        let item = h.get_by_label("Path Eraser Tool").rect().center();
+        let item = h.get_by_label(crate::locale::tr("Path Eraser Tool").as_ref()).rect().center();
         h.hover_at(item);
         h.run_steps(1);
         h.drop_at(item);
@@ -845,7 +845,7 @@ mod tests {
         h.state_mut().set_selection(&[i]);
         h.state_mut().run_action(Action::SimplifyPath);
         h.run_steps(3);
-        h.get_by_label("Auto-Simplify");
+        h.get_by_label(crate::locale::tr("Auto-Simplify").as_ref());
         let shown = count(&path(&h, "wob"));
         assert!(shown < 41, "the preview is on the canvas ({shown})");
         // Escape: as it was, no undo step.
@@ -863,7 +863,7 @@ mod tests {
             d.auto = false;
         }
         h.run_steps(2);
-        h.get_by_label("OK").click();
+        h.get_by_label(crate::locale::tr("OK").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().layout.simplify_dialog.is_none());
         let kept = count(&path(&h, "wob"));
@@ -877,8 +877,8 @@ mod tests {
         assert!(find(&h, "speck").is_some());
         h.state_mut().run_action(Action::CleanUp);
         h.run_steps(3);
-        h.get_by_label("(1)");
-        h.get_by_label("OK").click();
+        h.get_by_label(crate::locale::tr("(1)").as_ref());
+        h.get_by_label(crate::locale::tr("OK").as_ref()).click();
         h.run_steps(3);
         assert!(find(&h, "speck").is_none(), "{}", h.state().status);
         assert!(h.state().layout.cleanup_dialog.is_none());

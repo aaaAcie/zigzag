@@ -5198,6 +5198,7 @@ dependencies = [
  "roxmltree 0.21.2",
  "serde_json",
  "svgtypes 0.15.3",
+ "tempfile",
  "tiny_http",
  "tokio",
  "ttf-parser",

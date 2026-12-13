@@ -225,10 +225,11 @@ impl Studio {
         let k = self.slot_index(g);
         let item = &items[k];
         let label = item.name.trim_end_matches(" Tool").to_string();
+        let shown_label = crate::locale::tr(&label);
         let tip = if item.key.is_empty() {
-            format!("{label} · hold or right-click for the group")
+            format!("{shown_label} · 长按或右键展开工具组")
         } else {
-            format!("{label} ({}) · hold or right-click for the group", item.key)
+            format!("{shown_label} ({}) · 长按或右键展开工具组", item.key)
         };
         let r = icon_button(ui, item.icon, &label, item.active, 30.0).on_hover_text(tip);
         // Illustrator's mark for a tool group: a small triangle at the corner.
@@ -388,7 +389,7 @@ impl Studio {
                                 Stroke::NONE,
                             ));
                             if resp
-                                .on_hover_text("Tear off: the group as a toolbar of its own")
+                                .on_hover_text(crate::locale::tr("Tear off: the group as a toolbar of its own").into_owned())
                                 .clicked()
                                 || (by_hold && released && over)
                             {
@@ -555,6 +556,7 @@ pub fn menu_row(
     enabled: bool,
 ) -> egui::Response {
     let p = pal_ui(ui);
+    let label = crate::locale::tr(label);
     // A menu as wide as its rows: they set it (a popup would let a row
     // take all the room it offers).
     let w = MENU_W.max(ui.min_rect().width());
@@ -566,7 +568,7 @@ pub fn menu_row(
             Sense::hover()
         },
     );
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, enabled, current, label));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, enabled, current, label.as_ref()));
     let over = enabled && resp.hovered();
     if over {
         ui.painter().rect_filled(r, 4.0, p.accent);
@@ -594,7 +596,7 @@ pub fn menu_row(
     ui.painter().text(
         Pos2::new(r.left() + 44.0, r.center().y),
         egui::Align2::LEFT_CENTER,
-        label,
+        label.as_ref(),
         egui::FontId::proportional(13.0),
         ink,
     );
@@ -613,10 +615,11 @@ pub fn menu_row(
 /// A small heading over a group of menu rows.
 pub fn menu_heading(ui: &mut egui::Ui, text: &str) {
     let p = pal_ui(ui);
+    let text = crate::locale::tr(text);
     ui.add_space(2.0);
     ui.horizontal(|ui| {
         ui.add_space(10.0);
-        ui.label(egui::RichText::new(text).size(11.0).color(p.secondary));
+        ui.label(egui::RichText::new(text.as_ref()).size(11.0).color(p.secondary));
     });
 }
 

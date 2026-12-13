@@ -22,45 +22,65 @@ pub fn kind_name(k: Kind) -> &'static str {
     }
 }
 
+/// Chinese name shown to people in the editor. `kind_name` above remains
+/// the stable English identifier used by files and agent interfaces.
+pub fn kind_label(k: Kind) -> &'static str {
+    match k {
+        Kind::Fill => "榻榻米",
+        Kind::Satin => "平包针",
+        Kind::Run => "单针",
+        Kind::Skip => "不绣",
+        Kind::Contour => "轮廓榻榻米",
+        Kind::Blanket => "锁边针",
+        Kind::Applique => "贴布绣",
+        Kind::Manual => "手动针迹",
+        Kind::Meander => "曲线填针",
+        Kind::Ripple => "波纹针",
+        Kind::Cross => "十字绣",
+        Kind::Tartan => "格纹针",
+        Kind::Motif => "图案填针",
+    }
+}
+
 pub fn kind_help(k: Kind, on_filled_shape: bool) -> &'static str {
     match (k, on_filled_shape) {
         (Kind::Fill, _) => {
-            "Tatami fill: rows of stitches that cover an area. Best for shapes wider than ~7 mm. (F)"
+            "榻榻米填针：用多行针迹覆盖区域，适合宽度约大于 7 毫米的图形。（F）"
         }
         (Kind::Satin, true) => {
-            "Satin column across the shape (narrow shapes, letters, rings), or a satin border along its outline. (S)"
+            "跨越图形的缎面针柱，适合窄形、文字和环形；也可沿轮廓绣制缎面包边。（S）"
         }
         (Kind::Satin, false) => {
-            "Satin column: smooth, shiny zigzag 1–7 mm wide. Great for lettering and borders. (S)"
+            "缎面针柱：宽度 1–7 毫米，表面平滑有光泽，适合文字和包边。（S）"
         }
-        (Kind::Run, true) => "Running stitch along the outline: a thin line. (R)",
-        (Kind::Run, false) => "Running stitch: a thin line for details and fine outlines. (R)",
-        (Kind::Skip, _) => "Don't stitch this object. (X)",
+        (Kind::Run, true) => "沿轮廓绣制的单针线迹。（R）",
+        (Kind::Run, false) => "用于细节和精细轮廓的单针线迹。（R）",
+        (Kind::Skip, _) => "不绣制此对象。（X）",
         (Kind::Contour, _) => {
-            "Contour fill: rows that follow the outline inward, like ripples, or a spiral out from the center. Good for organic shapes. (C)"
+            "轮廓填针：针迹沿外形逐层向内排列，或从中心向外螺旋绣制，适合自然形状。（C）"
         }
         (Kind::Blanket, true) => {
-            "Blanket (E-stitch) edge: a line with prongs into the shape. Classic appliqué and patch edge. (B)"
+            "锁边针（E 形针迹）：线迹带有伸入图形内部的针脚，常用于贴布和布贴边缘。（B）"
         }
-        (Kind::Blanket, false) => "Blanket (E-stitch): a line with prongs to one side. (B)",
+        (Kind::Blanket, false) => "锁边针（E 形针迹）：针脚向线迹一侧伸出。（B）",
         (Kind::Applique, _) => {
-            "Appliqué: sews a placement line, stops for you to lay fabric, tacks it down, stops for you to trim, then covers the edge with satin."
+            "贴布绣：先绣定位线，停机铺布，再绣固定线；随后停机修剪布料，最后用缎面针包住边缘。"
         }
         (Kind::Manual, _) => {
-            "Manual: every point of the path is a needle point, exactly as drawn. Used for imported machine files and hand digitizing. (M)"
+            "手动针迹：路径上的每个点都会成为落针点，完全按绘制形状绣制，适用于导入机器文件和手动制版。（M）"
         }
         (Kind::Meander, _) => {
-            "Meander: one wandering line through the shape, quilting style. Light and soft; good on thin fabric and for large areas."
+            "曲线填针：用一条蜿蜒线迹覆盖图形，类似绗缝效果，轻柔蓬松，适合薄布和大面积区域。"
         }
         (Kind::Ripple, _) => {
-            "Ripple: open running-stitch rows following the outline, like ripples on water, or one spiral from the center."
+            "波纹针：开放式单针线迹沿轮廓排列，形成水波纹效果，也可从中心向外螺旋绣制。"
         }
-        (Kind::Cross, _) => "Cross-stitch: a grid of X's, like hand cross-stitch. Flat and blocky.",
+        (Kind::Cross, _) => "十字绣：以 X 形针迹组成网格，呈现手工十字绣般的平整块面。",
         (Kind::Tartan, _) => {
-            "Tartan: woven stripes in several threads. Set the stripes below; each thread sews as its own color."
+            "格纹针：用多种绣线交织成条纹。可在下方设置条纹，每种绣线作为独立颜色绣制。"
         }
         (Kind::Motif, _) => {
-            "Motif fill: your own small drawing repeated over the shape in rows of running stitch. Draw a line, select it with the shape, and choose Use as Motif."
+            "图案填针：将自定义小图案沿多行单针线迹重复绣满区域。绘制线条，与目标图形一同选中，再选择“设为图案”。"
         }
     }
 }
@@ -88,7 +108,7 @@ pub fn kind_unavailable(k: Kind) -> String {
     format!(
         "{}\n{} covers an area, so it needs a filled shape. This object is a line.",
         kind_blurb(k),
-        kind_name(k)
+        kind_label(k)
     )
 }
 
@@ -209,7 +229,7 @@ pub fn kind_tile(
         painter.text(
             Pos2::new(rect.center().x, rect.bottom() - crate::theme::space::S),
             egui::Align2::CENTER_BOTTOM,
-            kind_name(k),
+            kind_label(k),
             egui::FontId::proportional(11.0),
             p.tertiary,
         );
@@ -243,7 +263,7 @@ pub fn kind_tile(
     painter.text(
         Pos2::new(rect.center().x, rect.bottom() - crate::theme::space::S),
         egui::Align2::CENTER_BOTTOM,
-        kind_name(k),
+            kind_label(k),
         egui::FontId::proportional(11.0),
         if selected { p.accent } else { p.text },
     );
@@ -434,19 +454,19 @@ pub fn draw_kind_icon(p: &egui::Painter, r: Rect, k: Kind, c: Color32) {
 /// What each stitch type is for, in a sentence.
 pub fn kind_blurb(k: Kind) -> &'static str {
     match k {
-        Kind::Fill => "Rows of stitches covering an area wider than ~7 mm.",
-        Kind::Satin => "Glossy columns 1–7 mm wide: borders, letters, rings.",
-        Kind::Run => "A line of stitches for details; triple run is bolder.",
-        Kind::Contour => "Rows following the outline inward.",
-        Kind::Blanket => "A line with prongs, for appliqué and patch edges.",
-        Kind::Applique => "Fabric instead of stitches, with stops to place and trim it.",
-        Kind::Manual => "Every point is a needle point, exactly as drawn.",
-        Kind::Meander => "One wandering line, quilting style: light and soft.",
-        Kind::Ripple => "Open rows following the outline, or one spiral.",
-        Kind::Cross => "A grid of X's, like hand cross-stitch.",
-        Kind::Tartan => "Woven stripes in several threads.",
-        Kind::Motif => "Your own motif repeated in rows of running stitch.",
-        Kind::Skip => "Not stitched.",
+        Kind::Fill => "用多行针迹覆盖宽度约大于 7 毫米的区域。",
+        Kind::Satin => "宽度 1–7 毫米的光泽针柱，适合包边、文字和环形。",
+        Kind::Run => "用于细节的单针线迹；三重单针效果更醒目。",
+        Kind::Contour => "针迹沿外形逐层向内排列。",
+        Kind::Blanket => "带有伸出针脚的线迹，适合贴布和布贴边缘。",
+        Kind::Applique => "以布料覆盖图形，并通过停机提示铺布和修剪。",
+        Kind::Manual => "路径上的每个点都会成为落针点。",
+        Kind::Meander => "用一条轻柔蜿蜒的线迹覆盖区域，类似绗缝。",
+        Kind::Ripple => "开放式线迹沿轮廓排列，也可形成螺旋。",
+        Kind::Cross => "以 X 形针迹组成网格，类似手工十字绣。",
+        Kind::Tartan => "用多种绣线交织出格纹。",
+        Kind::Motif => "将自定义图案沿多行单针线迹重复绣制。",
+        Kind::Skip => "不绣制此对象。",
     }
 }
 
@@ -470,7 +490,7 @@ pub fn stitch_type_guide(ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing = Vec2::splat(crate::theme::space::XS);
         for k in kinds {
             kind_button(ui, k, false, false).on_hover_ui(|ui| {
-                ui.label(egui::RichText::new(kind_name(k)).strong());
+                ui.label(egui::RichText::new(kind_label(k)).strong());
                 ui.label(kind_blurb(k));
             });
         }
@@ -576,7 +596,7 @@ pub fn compact_color_picker(ui: &mut egui::Ui, c: &mut [u8; 3]) -> bool {
     let r = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = crate::theme::space::S;
         ui.label(
-            egui::RichText::new("Hex")
+            egui::RichText::new(crate::locale::tr("Hex").into_owned())
                 .size(12.0)
                 .color(crate::theme::pal_ui(ui).secondary),
         );

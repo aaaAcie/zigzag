@@ -48,11 +48,11 @@ impl Unit {
 
     pub fn label(self) -> &'static str {
         match self {
-            Unit::Mm => "Millimeters",
-            Unit::Cm => "Centimeters",
-            Unit::In => "Inches",
-            Unit::Pt => "Points",
-            Unit::Px => "Pixels",
+            Unit::Mm => "毫米",
+            Unit::Cm => "厘米",
+            Unit::In => "英寸",
+            Unit::Pt => "磅",
+            Unit::Px => "像素",
         }
     }
 
@@ -63,7 +63,13 @@ impl Unit {
         Unit::ALL.into_iter().find(|u| {
             n == u.suffix()
                 || n == u.label().to_ascii_lowercase()
-                || u.label().to_ascii_lowercase().strip_suffix('s') == Some(n)
+                || match u {
+                    Unit::Mm => matches!(n, "millimeter" | "millimeters"),
+                    Unit::Cm => matches!(n, "centimeter" | "centimeters"),
+                    Unit::In => matches!(n, "inch" | "inches"),
+                    Unit::Pt => matches!(n, "point" | "points"),
+                    Unit::Px => matches!(n, "pixel" | "pixels"),
+                }
                 || (*u == Unit::In && (n == "inch" || n == "\""))
         })
     }

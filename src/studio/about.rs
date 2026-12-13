@@ -25,13 +25,13 @@ impl Studio {
                 dialog::body(
                     ui,
                     &format!(
-                        "Version {} · SVG to machine embroidery",
+                        "版本 {} · 将 SVG 转为机器刺绣文件",
                         env!("CARGO_PKG_VERSION")
                     ),
                 );
                 ui.add_space(crate::theme::space::S);
                 if ui
-                    .link(egui::RichText::new("github.com/simpsoka/zigzag").size(13.0))
+                    .link(egui::RichText::new(crate::locale::tr("github.com/simpsoka/zigzag").into_owned()).size(13.0))
                     .on_hover_text(GITHUB_URL)
                     .clicked()
                 {

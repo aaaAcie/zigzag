@@ -874,7 +874,7 @@ mod tests {
         h.state_mut().set_selection(&[sun]);
         h.run_steps(2);
         // The Stitch panel's Start button, then a click on the sun's left edge.
-        h.get_by_label("Start").click();
+        h.get_by_label(crate::locale::tr("Start").as_ref()).click();
         h.run_steps(1);
         assert_eq!(h.state().view_tools.marker_pick, Some(Marker::Start));
         let rect = h.state().canvas_rect;
@@ -900,14 +900,14 @@ mod tests {
         assert!(at2.dist(P::new(b.max.x, b.center().y)) < 5.0, "{at2:?}");
         assert!(h.state().modified);
         // Clear takes both away; the token round-trips through the SVG.
-        h.get_by_label("End").click();
+        h.get_by_label(crate::locale::tr("End").as_ref()).click();
         h.run_steps(1);
         click_at(&mut h, left);
         h.run_steps(2);
         assert!(h.state().doc.shapes[sun].params.end.is_some());
         let svg = h.state().doc.to_svg().unwrap();
         assert!(svg.contains("st=") && svg.contains("en="), "{svg}");
-        h.get_by_label("Clear").click();
+        h.get_by_label(crate::locale::tr("Clear").as_ref()).click();
         h.run_steps(1);
         let p = &h.state().doc.shapes[sun].params;
         assert!(p.start.is_none() && p.end.is_none());
@@ -922,22 +922,22 @@ mod tests {
         h.state_mut().set_selection(&[sun]);
         h.run_steps(2);
         let undos = h.state().undo.len();
-        h.get_by_label("Trim Before").click();
+        h.get_by_label(crate::locale::tr("Trim Before").as_ref()).click();
         h.run_steps(2);
         assert_eq!(h.state().doc.shapes[sun].params.trim_before, Some(true));
         assert!(h.state().undo.len() > undos);
-        h.get_by_label("Trim Before").click();
+        h.get_by_label(crate::locale::tr("Trim Before").as_ref()).click();
         h.run_steps(2);
         assert_eq!(h.state().doc.shapes[sun].params.trim_before, None);
-        h.get_by_label("Trim Before").click();
-        h.get_by_label("Trim After").click();
-        h.get_by_label("Stop").click();
+        h.get_by_label(crate::locale::tr("Trim Before").as_ref()).click();
+        h.get_by_label(crate::locale::tr("Trim After").as_ref()).click();
+        h.get_by_label(crate::locale::tr("Stop").as_ref()).click();
         h.run_steps(2);
         let p = &h.state().doc.shapes[sun].params;
         assert_eq!(p.trim_before, Some(true));
         assert_eq!((p.trim, p.stop), (Some(true), Some(true)));
         let blocks = h.state().design.blocks.len();
-        h.get_by_label("Stop").click();
+        h.get_by_label(crate::locale::tr("Stop").as_ref()).click();
         h.run_steps(2);
         assert_eq!(h.state().doc.shapes[sun].params.stop, None);
         assert!(h.state().design.blocks.len() <= blocks);
@@ -967,23 +967,23 @@ mod tests {
         h.run_steps(3);
         assert_eq!(h.state().hoop_label(), "8×8 in (200 × 200 mm)");
         assert!(!h.state().design_over_hoop());
-        assert!(h.query_by_label("Hoop height").is_none(), "no size fields");
+        assert!(h.query_by_label(crate::locale::tr("Hoop height").as_ref()).is_none(), "no size fields");
         // Choose the 4×4 from the menu: the design no longer fits.
-        h.get_by_label("Hoop").click();
+        h.get_by_label(crate::locale::tr("Hoop").as_ref()).click();
         h.run_steps(3);
-        h.get_by_label("4×4 in (100 × 100 mm) · Skitch / PE")
+        h.get_by_label(crate::locale::tr("4×4 in (100 × 100 mm) · Skitch / PE").as_ref())
             .click();
         h.run_steps(4);
         assert_eq!(h.state().hoop_dims(), (100.0, 100.0));
         assert!(h.state().design_over_hoop());
         // Custom shows the width and height; the size stays until typed.
-        h.get_by_label("Hoop").click();
+        h.get_by_label(crate::locale::tr("Hoop").as_ref()).click();
         h.run_steps(3);
-        h.get_by_label("Custom").click();
+        h.get_by_label(crate::locale::tr("Custom").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().hoop_custom);
         assert_eq!(h.state().hoop_dims(), (100.0, 100.0));
-        assert!(h.query_by_label("Hoop height").is_some());
+        assert!(h.query_by_label(crate::locale::tr("Hoop height").as_ref()).is_some());
         // A frame no list has: named by its size, saved, and read back.
         h.state_mut().doc.settings.hoop = (160.0, 155.5);
         h.state_mut().replan();
@@ -997,7 +997,7 @@ mod tests {
         h.run_steps(3);
         assert!(!h.state().hoop_custom);
         assert!(
-            h.query_by_label("Hoop height").is_some(),
+            h.query_by_label(crate::locale::tr("Hoop height").as_ref()).is_some(),
             "a hoop that isn't a standard one shows its size"
         );
     }
@@ -1014,25 +1014,25 @@ mod tests {
         h.run_steps(3);
         assert_eq!(h.state().design.trim_count(), 1);
         assert!(
-            h.query_by_label("1 cut: drag to sew across the short ones")
+            h.query_by_label(crate::locale::tr("1 cut: drag to sew across the short ones").as_ref())
                 .is_some()
         );
         assert!(h.state().bridges_peek.is_none());
         // The bar in hand: what it sews is lit up on the canvas.
-        h.get_by_label("Connect gaps").hover();
+        h.get_by_label(crate::locale::tr("Connect gaps").as_ref()).hover();
         h.run_steps(2);
         assert!(h.state().bridges_peek.is_some());
         // Too short to reach across: nothing saved.
         h.state_mut().doc.settings.connect_mm = 1.0;
         h.state_mut().replan();
         h.run_steps(2);
-        assert!(h.query_by_label("1 cut: none this short").is_some());
+        assert!(h.query_by_label(crate::locale::tr("1 cut: none this short").as_ref()).is_some());
         assert!(h.state().design.bridges.is_empty());
         h.state_mut().doc.settings.connect_mm = 0.0;
         h.state_mut().replan();
         h.run_steps(2);
         // Dragged to its far end (20 mm): sewn across, and counted.
-        let bar = h.get_by_label("Connect gaps").rect();
+        let bar = h.get_by_label(crate::locale::tr("Connect gaps").as_ref()).rect();
         let (from, to) = (
             Pos2::new(bar.left() + 2.0, bar.center().y),
             Pos2::new(bar.right() - 1.0, bar.center().y),
@@ -1044,7 +1044,7 @@ mod tests {
         assert!(h.state().doc.settings.connect_mm > 15.0);
         assert_eq!(h.state().design.trim_count(), 0);
         assert_eq!(h.state().design.bridges.len(), 1);
-        assert!(h.query_by_label("1 cut down to 0").is_some());
+        assert!(h.query_by_label(crate::locale::tr("1 cut down to 0").as_ref()).is_some());
         // Kept in the file.
         assert!(h.state().doc.to_svg().unwrap().contains("connect="));
         // Undo takes the bridge away again.
@@ -1116,7 +1116,7 @@ mod tests {
                 >= 2,
             "{blocks}"
         );
-        h.get_by_label("+ Stripe").click();
+        h.get_by_label(crate::locale::tr("+ Stripe").as_ref()).click();
         h.run_steps(3);
         assert_eq!(
             h.state().doc.shapes[disc]
@@ -1131,11 +1131,11 @@ mod tests {
         h.run_steps(2);
         h.state_mut().replan();
         let plain = h.state().design.per_shape[swoosh];
-        h.get_by_label("Zig-zag").click();
+        h.get_by_label(crate::locale::tr("Zig-zag").as_ref()).click();
         h.run_steps(2);
         h.state_mut().replan();
         assert!(h.state().design.per_shape[swoosh] < plain);
-        h.get_by_label("S-stitch").click();
+        h.get_by_label(crate::locale::tr("S-stitch").as_ref()).click();
         h.run_steps(2);
         h.state_mut().replan();
         assert!(h.state().design.per_shape[swoosh] > plain);

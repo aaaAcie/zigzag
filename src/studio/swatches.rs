@@ -163,7 +163,7 @@ impl Studio {
         let f = self.doc.settings.fabric();
         let width = crate::app::mean_satin_width(&self.doc.shapes[i]);
         let base = self.doc.shapes[i].params.clone();
-        egui::Window::new("Test Swatches")
+        egui::Window::new(crate::locale::tr("Test Swatches").into_owned())
             .title_frame(crate::theme::title_frame(ctx))
             .open(&mut open)
             .resizable(false)
@@ -211,14 +211,14 @@ impl Studio {
                     fm.row("Swatches", |ui, lid| {
                         ui.add(egui::DragValue::new(&mut d.steps).range(2..=24))
                             .labelled_by(lid);
-                        ui.label("in");
+                        ui.label(crate::locale::tr("in").into_owned());
                         ui.add(egui::DragValue::new(&mut d.columns).range(1..=12))
-                            .on_hover_text("Columns");
-                        ui.label("columns");
+                            .on_hover_text(crate::locale::tr("Columns").into_owned());
+                        ui.label(crate::locale::tr("columns").into_owned());
                     });
                     fm.row("Labels", |ui, _| {
-                        ui.checkbox(&mut d.labels, "Stitch the value under each")
-                            .on_hover_text("Small running-stitch lettering");
+                        ui.checkbox(&mut d.labels, crate::locale::tr("Stitch the value under each").into_owned())
+                            .on_hover_text(crate::locale::tr("Small running-stitch lettering").into_owned());
                     });
                 });
                 ui.add_space(space::S);
@@ -229,12 +229,12 @@ impl Studio {
                         let accent = crate::theme::pal_ui(ui).accent;
                         ok = ui
                             .add(
-                                egui::Button::new(egui::RichText::new("Make").color(Color32::WHITE))
+                                egui::Button::new(egui::RichText::new(crate::locale::tr("Make").into_owned()).color(Color32::WHITE))
                                     .fill(accent),
                             )
                             .clicked()
                             || ui.input(|i| i.key_pressed(Key::Enter));
-                        cancel = ui.button("Cancel").clicked()
+                        cancel = ui.button(crate::locale::tr("Cancel").into_owned()).clicked()
                             || ui.input(|i| i.key_pressed(Key::Escape));
                     },
                 );
@@ -366,7 +366,7 @@ mod tests {
             .expect("dialog open");
         assert_eq!(d.setting, Setting::Spacing);
         assert!(d.from < d.to);
-        h.get_by_label("Make").click();
+        h.get_by_label(crate::locale::tr("Make").as_ref()).click();
         h.run_steps(3);
         assert!(h.state().layout.swatch_dialog.is_none());
         // Five copies, five labels, one undo step; the copies step the spacing.
