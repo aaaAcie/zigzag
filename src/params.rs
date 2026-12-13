@@ -209,6 +209,10 @@ pub struct Params {
     pub sett: Option<Vec<([u8; 3], f64)>>,
     /// Cross-stitch cell size, mm.
     pub cell: Option<f64>,
+    /// Feathered / jagged edge depth on fills, mm (0 = crisp edge).
+    /// Indents each row end organically to create soft long-and-short
+    /// needle-painting blends without hard jigsaw seams.
+    pub feather: Option<f64>,
     /// A motif (see [`crate::stitch::motif`]): its lines, mm, each a list
     /// of points; laid out from their top-left corner. On a fill, a
     /// patterned fill; on a motif fill, what's repeated. `motif=X:Y+X:Y`,
@@ -389,6 +393,9 @@ impl Params {
     pub fn fill_pull(&self, f: &Fabric) -> f64 {
         self.pull.unwrap_or(f.fill_pull)
     }
+    pub fn fill_feather(&self) -> f64 {
+        self.feather.unwrap_or(0.0).clamp(0.0, 8.0)
+    }
     pub fn satin_spacing(&self, f: &Fabric) -> f64 {
         self.spacing_set().unwrap_or(f.satin_spacing)
     }
@@ -536,6 +543,7 @@ impl Params {
             colors: child.colors.clone().or_else(|| self.colors.clone()),
             sett: child.sett.clone().or_else(|| self.sett.clone()),
             cell: child.cell.or(self.cell),
+            feather: child.feather.or(self.feather),
             motif: child.motif.clone().or_else(|| self.motif.clone()),
             tile: child.tile.or(self.tile),
             layout: child.layout.or(self.layout),
@@ -678,6 +686,7 @@ impl Params {
                 self.sett = st.filter(|s| !s.is_empty());
             }
             "cell" => self.cell = num.filter(|v| *v >= 1.0),
+            "feather" => self.feather = num.filter(|v| *v >= 0.0).map(|v| v.min(8.0)),
             "motif" => self.motif = parse_motif(v),
             "tile" => {
                 self.tile = v.split_once(':').and_then(|(w, h)| {
@@ -748,6 +757,7 @@ impl Params {
         num("st", self.start);
         num("en", self.end);
         num("cell", self.cell);
+        num("feather", self.feather.filter(|f| *f > 0.0));
         if let Some(e) = self.even {
             t.push(format!("even={}", e as u8));
         }

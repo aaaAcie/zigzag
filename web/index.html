@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="ZigZag 网页刺绣编辑器">
   <title>ZigZag</title>
-  <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.js"></script>
+  <link rel="stylesheet" href="./style.css?v=2">
+  <script type="module" src="./app.js?v=2"></script>
 </head>
 <body>
   <header class="menubar">
@@ -29,13 +29,22 @@
         <button data-action="grid" aria-pressed="true">网格</button>
       </div></details>
     </nav>
-    <input id="file" type="file" accept=".svg,image/svg+xml" hidden>
+    <input id="file" type="file" accept=".svg,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif,.bmp,image/png,image/jpeg,image/webp,image/gif" hidden>
   </header>
 
   <div class="toolbar" aria-label="文件工具">
     <button id="open" data-action="open">打开…</button>
     <button id="sample" data-action="sample">打开示例</button>
+    <button id="cleaned-library" data-action="library" title="从浏览器提纯库选择已保存的提纯底稿 (PNG)，免重跑 AI 直接选模式">提纯库</button>
     <span class="toolbar-divider"></span>
+    <div id="trace-mode-bar" class="trace-mode-bar" hidden>
+      <label class="mode-inline">模式
+        <select id="toolbar-trace-mode" aria-label="刺绣模式"></select>
+      </label>
+      <button type="button" data-action="retrace-modal">调参</button>
+      <button type="button" data-action="ref-preview" aria-pressed="false">参考图</button>
+      <span class="toolbar-divider"></span>
+    </div>
     <button data-action="undo" class="icon" aria-label="撤销" title="撤销" disabled>↶</button>
     <button data-action="redo" class="icon" aria-label="重做" title="重做" disabled>↷</button>
     <details class="export">
@@ -56,11 +65,25 @@
 
     <section class="editor" aria-label="编辑画布">
       <div id="tabs" class="tabs" aria-label="已打开的图案"><span class="tab">未命名</span></div>
-      <div id="board" class="board" data-tool="select">
-        <canvas id="canvas" aria-label="刺绣画布"></canvas>
-        <div id="placeholder" class="placeholder">
-          <p>将 SVG 图稿拖到画布上</p>
-          <button data-action="open" class="primary">打开图稿…</button>
+      <div id="editor-stage" class="editor-stage">
+        <div id="ref-overlay" class="ref-panel" hidden>
+          <div class="ref-overlay-head">
+            <span id="ref-overlay-title">参考图</span>
+            <div class="ref-overlay-controls">
+              <button type="button" id="ref-toggle-src" class="small-btn" hidden>切到原图</button>
+              <button type="button" id="ref-close" class="small-btn" aria-label="关闭参考图">×</button>
+            </div>
+          </div>
+          <div class="ref-panel-body">
+            <img id="ref-overlay-img" alt="参考图">
+          </div>
+        </div>
+        <div id="board" class="board" data-tool="select">
+          <canvas id="canvas" aria-label="刺绣画布"></canvas>
+          <div id="placeholder" class="placeholder">
+            <p>将 SVG 或图片（PNG / JPG）拖到画布上</p>
+            <button data-action="open" class="primary">打开图稿 / 图片…</button>
+          </div>
         </div>
       </div>
       <div class="playback" aria-label="模拟走针">
@@ -93,7 +116,7 @@
             <label class="field">绣线颜色<input id="color" type="color"></label>
             <label class="field">间距（mm）<input id="spacing" type="number" min="0.05" max="5" step="any" placeholder="自动"></label>
             <label class="field">针迹长度（mm）<input id="length" type="number" min="0.3" max="12" step="any" placeholder="自动"></label>
-            <label class="field">填针角度（°）<input id="angle" type="number" min="-360" max="360" step="any" placeholder="自动"></label>
+            <label class="field">榻榻米角度（°）<input id="angle" type="number" min="-360" max="360" step="any" placeholder="自动"></label>
             <label class="field">底针<select id="underlay"><option value="">自动</option><option value="yes">开启</option><option value="no">关闭</option></select></label>
           </fieldset>
         </form>
@@ -120,6 +143,185 @@
     <span id="dimensions"></span>
     <span id="metrics"></span>
   </footer>
+
+  <!-- 图片矢量化与刺绣弹窗（与桌面端 Studio 对齐） -->
+  <dialog id="trace-dialog" class="modal trace-modal">
+    <div class="modal-head">
+      <strong>图片矢量化与刺绣</strong>
+      <button type="button" id="trace-close" class="icon-close" aria-label="关闭">×</button>
+    </div>
+    <div class="trace-body">
+      <div class="trace-left">
+        <div class="trace-view-bar">
+          <div id="trace-compare-tabs" class="segmented" hidden>
+            <button type="button" data-compare-pair="orig_vs_cleaned" aria-pressed="false">原图 ↔ 提纯稿</button>
+            <button type="button" data-compare-pair="cleaned_vs_vector" aria-pressed="true">提纯稿 ↔ 矢量结果</button>
+            <button type="button" data-compare-pair="version_vs_version" aria-pressed="false" hidden>版本对比</button>
+          </div>
+          <select id="trace-compare-left-ver" class="compact-select" hidden aria-label="左侧对比版本"></select>
+          <div id="trace-single-tabs" class="segmented">
+            <button type="button" data-trace-tab="vector" aria-pressed="true">矢量结果</button>
+            <button type="button" data-trace-tab="cleaned" aria-pressed="false" hidden>提纯稿</button>
+            <button type="button" data-trace-tab="original" aria-pressed="false">原图</button>
+          </div>
+          <label class="check-inline">
+            <input type="checkbox" id="trace-side-by-side"> 并排对比
+          </label>
+        </div>
+
+        <div id="trace-stage" class="trace-stage">
+          <div id="trace-pane-left" class="trace-pane">
+            <img alt="左侧预览" hidden>
+            <span class="pane-badge" hidden></span>
+            <div class="pane-spinner" hidden><span class="spinner"></span></div>
+          </div>
+          <div id="trace-pane-right" class="trace-pane" hidden>
+            <img alt="右侧预览" hidden>
+            <span class="pane-badge" hidden></span>
+            <div class="pane-spinner" hidden><span class="spinner"></span></div>
+          </div>
+        </div>
+
+        <div class="ai-box">
+          <div class="ai-box-head">
+            <strong>AI 图像提纯</strong>
+            <div class="ai-box-tools">
+              <div id="trace-ai-selectors" class="ai-selectors">
+                <select id="trace-ai-style" class="compact-select" title="选择提纯风格策略">
+                  <option value="auto" selected>自动（跟随原图）</option>
+                  <option value="realistic">写实分层</option>
+                  <option value="flat">扁平色块</option>
+                </select>
+                <select id="trace-ai-quality" class="compact-select" title="生成清晰度">
+                  <option value="medium" selected>标准 (medium)</option>
+                  <option value="high">高清 (high)</option>
+                </select>
+              </div>
+              <button type="button" id="trace-ai-settings" class="small-btn" title="配置本地或自定义 OpenAI 兼容代理地址">API 设置…</button>
+              <button type="button" id="trace-open-library" class="small-btn" title="从提纯库选择已保存的提纯底稿 (PNG)，免重跑 AI 直接选模式">打开提纯库…</button>
+            </div>
+          </div>
+
+          <div id="trace-ai-confirmed-box" hidden>
+            <p id="trace-ai-confirmed-badge" class="ai-confirmed-text"></p>
+            <div class="ai-action-row">
+              <button type="button" id="trace-ai-edit-again" class="small-btn">继续修改 / 重新提纯</button>
+              <button type="button" id="trace-ai-restore-raw-confirmed" class="small-btn">还原原图</button>
+            </div>
+          </div>
+
+          <div id="trace-ai-edit-box">
+            <div class="ai-prompt-row">
+              <input id="trace-ai-prompt" type="text" placeholder="可选：补充提纯要求（留空则按所选风格自动提纯，默认跟随原图风格）">
+              <button type="button" id="trace-ai-run">开始提纯</button>
+            </div>
+            <div id="trace-ai-version-actions" class="ai-action-row" hidden>
+              <button type="button" id="trace-ai-save-lib" class="primary small-btn">确认并保存到提纯库</button>
+              <button type="button" id="trace-ai-regen" class="small-btn" title="忽略当前提纯稿，直接基于原图重新生成一版">从原图重生成</button>
+              <select id="trace-ai-version-select" class="compact-select" hidden title="无损切换提纯版本"></select>
+              <button type="button" id="trace-ai-restore-raw" class="small-btn">还原原图</button>
+            </div>
+          </div>
+          <p id="trace-ai-error" class="ai-error" hidden></p>
+        </div>
+
+        <div class="trace-stats-row">
+          <span id="trace-stats" class="trace-stats">正在识别…</span>
+          <div id="trace-swatches" class="trace-swatches"></div>
+        </div>
+      </div>
+
+      <div class="trace-right">
+        <div id="trace-ai-diagnosis" class="ai-diag-card" hidden>
+          <strong id="trace-ai-diag-title">AI 工艺诊断</strong>
+          <p id="trace-ai-diag-style"></p>
+          <p id="trace-ai-diag-mode"></p>
+        </div>
+
+        <h3 class="trace-sec-title">1. 选择刺绣效果</h3>
+        <div id="trace-mode-cards" class="mode-cards"></div>
+
+        <h3 class="trace-sec-title">2. 设置颜色与尺寸</h3>
+        <div class="trace-form">
+          <label class="field">颜色数量
+            <select id="trace-colors">
+              <option value="0" selected>自动</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+              <option value="6">6</option>
+              <option value="7">7</option>
+              <option value="8">8</option>
+              <option value="10">10</option>
+            </select>
+          </label>
+          <label class="field">碎块清理
+            <select id="trace-cleanup"></select>
+          </label>
+          <div class="field">
+            <span>图案宽度</span>
+            <div class="width-row">
+              <input id="trace-width" type="number" min="5" max="400" step="0.5" value="80">
+              <button type="button" id="trace-fit-hoop" class="small-btn" title="按当前绣框尺寸的 80% 自动设置图案宽度">适配</button>
+              <span id="trace-height-label" class="muted-text"></span>
+            </div>
+          </div>
+        </div>
+
+        <div id="trace-ai-mode-note-wrap" class="ai-mode-note-wrap" hidden>
+          <p id="trace-ai-mode-note" class="muted-text"></p>
+          <button type="button" id="trace-restore-ai-params" class="small-btn" hidden>恢复 AI 建议参数</button>
+        </div>
+
+        <details class="trace-more">
+          <summary>更多选项</summary>
+          <div class="trace-form">
+            <label class="field">细节程度
+              <input id="trace-detail" type="range" min="0" max="100" value="60">
+            </label>
+            <label class="field">忽略小碎点 (mm)
+              <input id="trace-speckle" type="number" min="0" max="10" step="0.05" value="0.5">
+            </label>
+          </div>
+          <div id="trace-preview-only-opts" class="trace-checks" hidden>
+            <label class="check"><input id="trace-remove-bg" type="checkbox" checked> 移除白色背景</label>
+            <label class="check"><input id="trace-lines" type="checkbox"> 将细线作为单针线迹绣出</label>
+          </div>
+        </details>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" id="trace-cancel">取消</button>
+      <button type="button" id="trace-confirm" class="primary" disabled>打开图案</button>
+    </div>
+  </dialog>
+
+  <!-- 提纯库弹窗（IndexedDB 纯 PNG 底稿 + AI 建议） -->
+  <dialog id="library-dialog" class="modal library-modal">
+    <div class="modal-head">
+      <strong>提纯库（PNG 底稿母版）</strong>
+      <button type="button" id="library-close" class="icon-close" aria-label="关闭">×</button>
+    </div>
+    <div id="library-list" class="library-grid"></div>
+  </dialog>
+
+  <!-- AI 代理配置弹窗 -->
+  <dialog id="ai-config-dialog" class="modal cfg-modal">
+    <div class="modal-head">
+      <strong>AI 提纯代理设置</strong>
+    </div>
+    <form id="ai-cfg-form" class="cfg-form">
+      <label class="field">接口地址<input id="ai-cfg-url" type="url" required placeholder="http://127.0.0.1:8317"></label>
+      <label class="field">API Key<input id="ai-cfg-key" type="text" required placeholder="local-dev-key"></label>
+      <label class="field">诊断模型<input id="ai-cfg-chat-model" type="text" required placeholder="gpt-6.1-sol"></label>
+      <label class="field">生图模型<input id="ai-cfg-image-model" type="text" required placeholder="gpt-image-2"></label>
+      <div class="modal-foot">
+        <button type="button" id="ai-cfg-cancel">取消</button>
+        <button type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
   <noscript>请启用 JavaScript 以使用 ZigZag。</noscript>
 </body>
 </html>

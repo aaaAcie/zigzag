@@ -8,6 +8,7 @@ pub mod bezier;
 pub mod boolean;
 pub mod checks;
 pub mod design;
+pub mod digitizing;
 pub mod document;
 pub mod formats;
 pub mod geom;

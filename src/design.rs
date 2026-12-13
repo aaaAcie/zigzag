@@ -18,7 +18,14 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod contour_route;
+mod edge_walk;
 pub mod measure;
+mod postman_probe;
+mod region_tour;
+mod satin_corridor;
+mod section_graph;
+mod sewn_graph;
 
 /// A continuous sequence of stitches.
 #[derive(Clone, Debug)]
@@ -77,6 +84,14 @@ pub struct Design {
     /// by its place among the shape's columns that are columns, as
     /// [`satin_rails`] gives them, whether sewn from its end).
     pub satin_columns: Vec<(usize, usize, bool)>,
+    #[doc(hidden)]
+    pub fill_routes: Vec<Option<std::sync::Arc<FillRoute>>>,
+    /// Running thread sewn back over an existing continuous run, in mm.
+    pub retraced_mm: f64,
+    /// Trim arrivals joined through intersections in previously sewn lines.
+    pub network_retraces: usize,
+    /// Fill entrances changed to join the preceding same-thread region.
+    pub reconnected_entries: usize,
 }
 
 /// How a stretch of travel gets where it's going.
@@ -97,6 +112,10 @@ pub enum TravelHow {
     Blend,
     /// The way drawn for it by hand (the object's `via`).
     Routed,
+    /// Single-stitch harmonious return along an already-sewn same-color satin
+    /// centerline (e.g., satin B→A, then single run A→B along the satin spine
+    /// to continue seamlessly into C without trimming or double-satin bulk).
+    Retrace,
 }
 
 /// How much a thread of color `a` stands out lying on color `b`, from 0
@@ -405,6 +424,63 @@ pub struct PlanOptions {
     /// thread in a short travelling order rather than strictly as listed
     /// (see [`shorten_travel`]). What's sewn on top of what never changes.
     pub short_travel: bool,
+    /// Opt-in fill section graph trial for objects named by full SVG ID.
+    pub fill_graph_objects: Vec<String>,
+    /// A validated, layer-safe permutation proposed by the region router.
+    pub region_order: Option<Vec<usize>>,
+    /// Fill indices whose local route can trade endpoints with the next region.
+    pub region_endpoints: Vec<usize>,
+    /// Include underlay entry changes when searching region endpoints.
+    pub region_entries: bool,
+    /// Fill indices eligible for a second search around internal cut boundaries.
+    pub repair_fill_breaks: Vec<usize>,
+    /// Also try repairs at the start of a group within the same fill.
+    pub repair_fill_joins: Vec<usize>,
+    /// Fill indices eligible for connections at face-row turns.
+    pub repair_fill_turns: Vec<usize>,
+    /// Optional Python environment with OR-Tools for the open-path search.
+    pub postman_python: Option<std::path::PathBuf>,
+    #[doc(hidden)]
+    pub postman_budget_ms: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    /// Fill indices being compared by the open-path search.
+    pub postman_fills: Vec<usize>,
+    #[doc(hidden)]
+    pub fixed_fill_routes: Vec<Option<std::sync::Arc<FillRoute>>>,
+    #[doc(hidden)]
+    pub record_fill_routes: bool,
+    /// Maximum length for a connection using earlier stitches, in design units.
+    pub retrace_limit: f64,
+    #[doc(hidden)]
+    pub retrace_network: bool,
+    #[doc(hidden)]
+    pub retrace_entries: Vec<usize>,
+    #[doc(hidden)]
+    pub retrace_internal: Vec<usize>,
+    #[doc(hidden)]
+    pub fill_from_far_end: Vec<usize>,
+    #[doc(hidden)]
+    pub defer_blocking_rows: Vec<usize>,
+    /// Try a different underpath at remaining breaks in these fills.
+    #[doc(hidden)]
+    pub search_fill_detours: Vec<usize>,
+    /// Wilcom Closest Join waist-exit targets `(shape_index, target_point)`
+    /// allowing fills to split into two halves meeting at an interior side
+    /// point closest to the next same-color object.
+    #[doc(hidden)]
+    pub closest_join_exits: Vec<(usize, P)>,
+    /// Tier-2 Satin Auto-Branching: `(shape_index, target_point)` entry/exit
+    /// targets along open satin columns (covers L/Y return-to-start as well as
+    /// mid-column `T` / `工` junctions — buried single center-run + pure
+    /// single-layer satin on top, ~70% less thread than Tier-4 sparse return).
+    #[doc(hidden)]
+    pub satin_entry_targets: Vec<(usize, P)>,
+    #[doc(hidden)]
+    pub satin_exit_targets: Vec<(usize, P)>,
+    /// Tier-3b Inset Edge-Walk: for these fills that still have internal cuts
+    /// after all Tier 1–3a passes, allow walking a single running stitch along
+    /// the fill's 0.25 mm-inset perimeter to reach the next lobe without trimming.
+    #[doc(hidden)]
+    pub fill_edge_walk_internal: Vec<usize>,
 }
 
 impl Default for PlanOptions {
@@ -424,8 +500,41 @@ impl Default for PlanOptions {
             travel_route: 500.0,
             narrow_satin: 1.0,
             short_travel: true,
+            fill_graph_objects: Vec::new(),
+            region_order: None,
+            region_endpoints: Vec::new(),
+            region_entries: false,
+            repair_fill_breaks: Vec::new(),
+            repair_fill_joins: Vec::new(),
+            repair_fill_turns: Vec::new(),
+            postman_python: None,
+            postman_budget_ms: None,
+            postman_fills: Vec::new(),
+            fixed_fill_routes: Vec::new(),
+            record_fill_routes: false,
+            retrace_limit: 0.0,
+            retrace_network: false,
+            retrace_entries: Vec::new(),
+            retrace_internal: Vec::new(),
+            fill_from_far_end: Vec::new(),
+            defer_blocking_rows: Vec::new(),
+            search_fill_detours: Vec::new(),
+            closest_join_exits: Vec::new(),
+            satin_entry_targets: Vec::new(),
+            satin_exit_targets: Vec::new(),
+            fill_edge_walk_internal: Vec::new(),
         }
     }
+}
+
+/// Needle pieces before connections are generated. A later plan may reuse
+/// their order while routing travel in its new sewing context.
+#[derive(Clone, Debug)]
+pub struct FillRoute {
+    geometry: u64,
+    groups: Vec<(usize, Vec<Polyline>)>,
+    entry: Option<P>,
+    exit: Option<P>,
 }
 
 /// A run plus an equivalent alternative that starts at the other end.
@@ -689,7 +798,11 @@ pub fn route_inside(
 
 /// The rings travel stitches follow: the fill's outline, 0.5 mm in.
 pub fn travel_ring(rings: &[Polyline], rule: FillRule) -> Vec<Polyline> {
-    let mut inset = boolean::offset(rings, rule, -5.0);
+    inset_travel_ring(rings, rule, 5.0)
+}
+
+fn inset_travel_ring(rings: &[Polyline], rule: FillRule, inset: f64) -> Vec<Polyline> {
+    let mut inset = boolean::offset(rings, rule, -inset);
     for r in &mut inset {
         if r.len() >= 3 && r.first() != r.last() {
             r.push(r[0]);
@@ -704,6 +817,16 @@ const RING_HOP: f64 = 15.0;
 
 /// [`route_inside`] along rings already worked out by [`travel_ring`].
 fn route_along(inset: &[Polyline], from: P, to: P, max_len: f64) -> Option<Polyline> {
+    walk_perimeter(inset, from, to, max_len, false)
+}
+
+fn walk_perimeter(
+    inset: &[Polyline],
+    from: P,
+    to: P,
+    max_len: f64,
+    longer: bool,
+) -> Option<Polyline> {
     // Both ends must be nearest the same inset ring.
     let pick = |p: P| {
         inset
@@ -724,7 +847,7 @@ fn route_along(inset: &[Polyline], from: P, to: P, max_len: f64) -> Option<Polyl
     let ring = &inset[ia];
     let total = crate::geom::polyline_length(ring);
     let fwd = (b - a).rem_euclid(total);
-    let forward = fwd <= total - fwd;
+    let forward = (fwd <= total - fwd) != longer;
     let mut path = ring_walk(ring, a, b, forward);
     // The ring is half a millimetre in from the outline, so the hop onto
     // it and off it is short. A long one means the ring nearest isn't this
@@ -1203,12 +1326,34 @@ fn satin_rails_sewn(shape: &Shape) -> Vec<Result<Sewn, (Vec<Polyline>, String)>>
             }
             // (A subpath without length, a dot drawn as `M p L p`, has no
             // column to sew.)
-            lines
+            let columns: Vec<_> = lines
                 .iter()
                 .map(|(l, c)| satin::rails_from_centerline(l, *c, w))
                 .filter(|r| r.a.len() > 1)
-                .map(alone)
-                .collect()
+                .collect();
+            if p.start.is_some()
+                || p.end.is_some()
+                || p.via.is_some()
+                || p.colors.as_ref().is_some_and(|c| c.len() > 1)
+                || columns.len() < 2
+                || columns.iter().any(|r| r.closed)
+            {
+                return columns.into_iter().map(alone).collect();
+            }
+            // These columns belong to the same object, so a split does not
+            // change ownership. Reuse the same junction search as filled satin.
+            let outlines: Vec<_> = columns.iter().flat_map(Rails::outline).collect();
+            let outlines = boolean::union(
+                &outlines
+                    .into_iter()
+                    .map(|r| (vec![r], FillRule::EvenOdd))
+                    .collect::<Vec<_>>(),
+            );
+            let columns = through(columns, &[]);
+            let laps = laps(&columns, &|p| {
+                crate::geom::point_inside(&outlines, FillRule::EvenOdd, p)
+            });
+            columns.into_iter().zip(laps).map(Ok).collect()
         }
         Geometry::Fill { rings, rule } => {
             let Untangled { plain, tangles } = untangled(rings, *rule);
@@ -1710,7 +1855,11 @@ pub fn shape_motif(p: &Params) -> Option<crate::stitch::motif::Motif> {
     let m = crate::stitch::motif::Motif {
         lines: lines
             .iter()
-            .map(|l| l.iter().map(|&(x, y)| P::new(mm(x - lo.0), mm(y - lo.1))).collect())
+            .map(|l| {
+                l.iter()
+                    .map(|&(x, y)| P::new(mm(x - lo.0), mm(y - lo.1)))
+                    .collect()
+            })
             .collect(),
         w: mm(w),
         h: mm(h),
@@ -1771,6 +1920,7 @@ fn fill_runs(
     rule: FillRule,
     shape: &Shape,
     opt: &PlanOptions,
+    exit_target: Option<P>,
 ) -> Vec<Vec<Piece>> {
     let p = &shape.params;
     let f = &opt.fabric;
@@ -1782,7 +1932,14 @@ fn fill_runs(
             let walk: Vec<Piece> = inset
                 .iter()
                 .filter(|r| r.len() >= 3 && boolean::ring_area(r) > 100.0)
-                .map(|r| Piece::reversible(running(r, true, mm(2.0), 1)))
+                .map(|r| {
+                    let stitches = running(r, true, mm(2.0), 1);
+                    if opt.fill_graph_objects.contains(&shape.id) {
+                        Piece::ring(stitches)
+                    } else {
+                        Piece::reversible(stitches)
+                    }
+                })
                 .collect();
             if !walk.is_empty() {
                 groups.push(walk);
@@ -1799,6 +1956,8 @@ fn fill_runs(
             min_stitch: opt.min_stitch,
             origin: shape.origin,
             pattern: None,
+            exit_target: None,
+            feather: 0.0,
         };
         let u: Vec<Piece> = tatami(rings, rule, &under)
             .into_iter()
@@ -1820,22 +1979,41 @@ fn fill_runs(
         min_stitch: opt.min_stitch,
         origin: shape.origin,
         pattern: top_pattern,
+        exit_target,
+        feather: mm(p.fill_feather()),
     };
-    groups.push(
-        tatami(rings, rule, &top)
-            .into_iter()
-            .map(Piece::reversible)
-            .collect(),
-    );
+    let mut rows = tatami(rings, rule, &top);
+    if opt.fill_graph_objects.contains(&shape.id)
+        && p.angle.is_none()
+        && top.pattern.is_none()
+        && !opt.hat_order
+        && (3..=96).contains(&rows.len())
+    {
+        for degrees in [-15_f64, -7.5, 7.5, 15.0] {
+            let mut trial = top.clone();
+            trial.angle += degrees.to_radians();
+            let candidate = tatami(rings, rule, &trial);
+            if !candidate.is_empty()
+                && candidate.len() + 1 < rows.len()
+                && candidate.iter().map(Vec::len).sum::<usize>() * 20
+                    >= rows.iter().map(Vec::len).sum::<usize>() * 19
+            {
+                rows = candidate;
+            }
+        }
+    }
+    groups.push(rows.into_iter().map(Piece::reversible).collect());
     groups
 }
 
 fn satin_pieces(
     shape: &Shape,
     opt: &PlanOptions,
+    entry_near: Option<P>,
+    exit_near: Option<P>,
     notes: &mut Vec<String>,
 ) -> (Vec<Piece>, Vec<Vec<Piece>>, Vec<usize>) {
-    satin_pieces_strip(shape, opt, notes, 0.0, 1.0)
+    satin_pieces_strip(shape, opt, entry_near, exit_near, notes, 0.0, 1.0)
 }
 
 /// [`satin_pieces`] for the strip of the column between fractions `t0`
@@ -1844,6 +2022,8 @@ fn satin_pieces(
 fn satin_pieces_strip(
     shape: &Shape,
     opt: &PlanOptions,
+    entry_near: Option<P>,
+    exit_near: Option<P>,
     notes: &mut Vec<String>,
     t0: f64,
     t1: f64,
@@ -1876,6 +2056,9 @@ fn satin_pieces_strip(
                     style: p.satin_style(),
                     lean: p.satin_lean().to_radians(),
                     even: p.satin_even(),
+                    return_to_start: false,
+                    entry_near,
+                    exit_near,
                 };
                 let fwd = satin::column(&rails, &sp);
                 let rev = (!rails.closed).then(|| Rails {
@@ -1914,7 +2097,7 @@ fn satin_pieces_strip(
             }
             Err((comp, why)) => {
                 notes.push(format!("Part of this shape {why}; it's filled instead."));
-                fallback.extend(fill_runs(&comp, FillRule::EvenOdd, shape, opt));
+                fallback.extend(fill_runs(&comp, FillRule::EvenOdd, shape, opt, None));
                 tops.push(fallback.len() - 1);
             }
         }
@@ -1932,21 +2115,152 @@ fn contour_runs(
     let p = &shape.params;
     let sp = mm(p.contour_spacing()).max(2.0);
     let len = mm(p.run_len(&opt.fabric));
-    let mut groups = Vec::new();
+    let mut levels: Vec<Vec<Polyline>> = Vec::new();
     let mut d = sp * 0.5;
     for _ in 0..1000 {
-        let level: Vec<Piece> = boolean::offset(rings, rule, -d)
+        let rings_at_depth = boolean::offset(rings, rule, -d);
+        let level: Vec<Polyline> = rings_at_depth
             .iter()
-            .filter(|r| r.len() >= 3 && boolean::ring_area(r) > sp * sp)
-            .map(|r| Piece::ring(running(r, true, len, 1)))
+            .filter(|r| r.len() >= 3 && boolean::ring_area(r) > sp * sp * 0.25)
+            .map(|r| running(r, true, len, 1))
             .collect();
         if level.is_empty() {
             break;
         }
-        groups.push(level);
+        levels.push(level);
         d += sp;
     }
-    groups
+    // Never leave a narrow contour region completely unstitched when spacing grows.
+    if levels.is_empty() {
+        let rings_at_depth = boolean::offset(rings, rule, -(sp * 0.2));
+        let level: Vec<Polyline> = rings_at_depth
+            .iter()
+            .filter(|r| r.len() >= 3)
+            .map(|r| running(r, true, len, 1))
+            .collect();
+        if !level.is_empty() {
+            levels.push(level);
+        }
+    }
+    if opt.hat_order || p.start.is_some() || p.end.is_some() || p.via.is_some() {
+        return levels
+            .into_iter()
+            .map(|level| level.into_iter().map(Piece::ring).collect())
+            .collect();
+    }
+    // Skip a thin terminal fold only when the preceding ring already
+    // covers its entire sampled path. Area alone misses long slivers,
+    // but low width alone would discard isolated tips that still need sewing.
+    for depth in (1..levels.len()).rev() {
+        let (outer, inner) = levels.split_at_mut(depth);
+        let parent = &outer[depth - 1];
+        let (current, deeper) = inner.split_first_mut().unwrap();
+        current.retain(|r| {
+            let length = crate::geom::polyline_length(r);
+            if boolean::ring_area(r) >= sp * length
+                || deeper.first().is_some_and(|next| {
+                    next.iter()
+                        .any(|child| child.iter().any(|&q| dist_to_ring(r, q) <= sp * 1.3))
+                })
+            {
+                return true;
+            }
+            !parent.iter().any(|p| {
+                r.windows(2).all(|edge| {
+                    let count = (edge[0].dist(edge[1]) / (sp * 0.25)).ceil().max(1.0) as usize;
+                    (0..=count).all(|i| {
+                        dist_to_ring(p, edge[0].lerp(edge[1], i as f64 / count as f64)) <= sp * 0.4
+                    })
+                })
+            })
+        });
+    }
+
+    // Patch any interior pockets that repeated inward offsetting could not
+    // reach (e.g. concave corners or narrow necks between holes) by checking
+    // actual distance to the emitted contour strokes, not solid ring interiors.
+    let mut patch_pieces: Vec<Piece> = Vec::new();
+    let all_rings: Vec<&Polyline> = levels.iter().flatten().collect();
+    if !all_rings.is_empty() {
+        let gap_thresh = sp * 0.85;
+        let candidate_rows = crate::stitch::fill::tatami(
+            rings,
+            rule,
+            &FillParams {
+                angle: p.fill_angle().to_radians(),
+                spacing: sp,
+                len,
+                inset: (sp * 0.4).max(1.0),
+                pull: 0.0,
+                stagger: 3,
+                bottom_up: opt.hat_order,
+                min_stitch: opt.min_stitch,
+                origin: shape.origin,
+                pattern: None,
+                exit_target: None,
+                feather: 0.0,
+            },
+        );
+        let far_from_rings = |q: P| all_rings.iter().all(|r| dist_to_ring(r, q) > gap_thresh);
+        for row in candidate_rows {
+            let mut seg: Polyline = Vec::new();
+            for pair in row.windows(2) {
+                let mid = pair[0].lerp(pair[1], 0.5);
+                if far_from_rings(mid) {
+                    if seg.is_empty() {
+                        seg.push(pair[0]);
+                    }
+                    seg.push(pair[1]);
+                } else if seg.len() >= 2 {
+                    if crate::geom::polyline_length(&seg) >= sp {
+                        patch_pieces.push(Piece::reversible(std::mem::take(&mut seg)));
+                    } else {
+                        seg.clear();
+                    }
+                } else {
+                    seg.clear();
+                }
+            }
+            if seg.len() >= 2 && crate::geom::polyline_length(&seg) >= sp {
+                patch_pieces.push(Piece::reversible(seg));
+            }
+        }
+    }
+
+    // Keep needle points and ring segments unchanged. Short links are sewn
+    // inside the fill, and each is taken at most once in either direction.
+    let reach = (sp * 3.2).min(opt.max_jump_no_trim);
+    let tracks = contour_route::join(levels, reach, opt.min_stitch, |a, b| {
+        segment_inside(rings, rule, a, b, 0.35)
+    });
+    let mut face: Vec<Piece> = tracks.into_iter().map(Piece::ring).collect();
+    face.extend(patch_pieces);
+    if p.underlay != Some(false) && !face.is_empty() {
+        // Light sparse tatami underlay beneath contour rings keeps corners and
+        // forks from exposing bare fabric without making the patch stiff.
+        let ul_rows = crate::stitch::fill::tatami(
+            rings,
+            rule,
+            &FillParams {
+                angle: p.fill_angle().to_radians(),
+                spacing: (sp * 2.5).clamp(6.5, 9.0),
+                len: len.max(25.0),
+                inset: (sp * 0.8).max(2.0),
+                pull: 0.0,
+                stagger: 3,
+                bottom_up: opt.hat_order,
+                min_stitch: opt.min_stitch,
+                origin: shape.origin,
+                pattern: None,
+                exit_target: None,
+                feather: 0.0,
+            },
+        );
+        if !ul_rows.is_empty() {
+            return vec![ul_rows.into_iter().map(Piece::reversible).collect(), face];
+        }
+    }
+    vec![face]
 }
 
 /// One spiral out from the shape's center (its start point, if set), the
@@ -2192,6 +2506,9 @@ fn applique_runs(rings: &[Polyline], shape: &Shape, opt: &PlanOptions) -> ShapeR
         style: Default::default(),
         lean: 0.0,
         even: false,
+        return_to_start: false,
+        entry_near: None,
+        exit_near: None,
     };
     let tack: Vec<Piece> = closed
         .iter()
@@ -2213,6 +2530,9 @@ fn applique_runs(rings: &[Polyline], shape: &Shape, opt: &PlanOptions) -> ShapeR
         style: Default::default(),
         lean: 0.0,
         even: p.satin_even(),
+        return_to_start: false,
+        entry_near: None,
+        exit_near: None,
     };
     let cover: Vec<Piece> = closed
         .iter()
@@ -2364,10 +2684,23 @@ fn shape_runs_guarded(
     shape: &Shape,
     geometry: &Geometry,
     opt: &PlanOptions,
+    exit_target: Option<P>,
+    satin_entry: Option<P>,
+    satin_exit: Option<P>,
     notes: &mut Vec<String>,
 ) -> ShapeRuns {
     let mut tried = Vec::new();
-    let r = caught(|| shape_runs(shape, geometry, opt, &mut tried));
+    let r = caught(|| {
+        shape_runs(
+            shape,
+            geometry,
+            opt,
+            exit_target,
+            satin_entry,
+            satin_exit,
+            &mut tried,
+        )
+    });
     match r {
         Ok(mut sr) => {
             notes.append(&mut tried);
@@ -2405,6 +2738,9 @@ fn shape_runs(
     shape: &Shape,
     geometry: &Geometry,
     opt: &PlanOptions,
+    exit_target: Option<P>,
+    satin_entry: Option<P>,
+    satin_exit: Option<P>,
     notes: &mut Vec<String>,
 ) -> ShapeRuns {
     let p = &shape.params;
@@ -2423,7 +2759,7 @@ fn shape_runs(
                 ));
             }
             ShapeRuns::new(
-                fill_runs(rings, *rule, shape, opt),
+                fill_runs(rings, *rule, shape, opt, exit_target),
                 Some((rings.clone(), *rule)),
             )
         }
@@ -2437,7 +2773,7 @@ fn shape_runs(
                         .to_string(),
                 );
                 return ShapeRuns::new(
-                    fill_runs(rings, *rule, shape, opt),
+                    fill_runs(rings, *rule, shape, opt, exit_target),
                     Some((rings.clone(), *rule)),
                 );
             };
@@ -2455,14 +2791,17 @@ fn shape_runs(
                 Some((rings.clone(), *rule)),
             )
         }
-        (Geometry::Fill { rings, rule }, Kind::Contour) => ShapeRuns::new(
-            if p.spiral == Some(true) {
+        (Geometry::Fill { rings, rule }, Kind::Contour) => {
+            let mut groups = if p.spiral == Some(true) {
                 spiral_runs(rings, *rule, shape, opt)
             } else {
                 contour_runs(rings, *rule, shape, opt)
-            },
-            Some((rings.clone(), *rule)),
-        ),
+            };
+            if groups.iter().all(Vec::is_empty) {
+                groups = fill_runs(rings, *rule, shape, opt, exit_target);
+            }
+            ShapeRuns::new(groups, Some((rings.clone(), *rule)))
+        }
         (Geometry::Fill { rings, .. }, Kind::Applique) => applique_runs(rings, shape, opt),
         (
             Geometry::Fill { rings, rule },
@@ -2480,7 +2819,8 @@ fn shape_runs(
                 let n = colors.len();
                 for (k, &color) in colors.iter().enumerate() {
                     let (t0, t1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
-                    let (pieces, fallback, tops) = satin_pieces_strip(shape, opt, notes, t0, t1);
+                    let (pieces, fallback, tops) =
+                        satin_pieces_strip(shape, opt, satin_entry, satin_exit, notes, t0, t1);
                     sr.tops.extend(tops.iter().map(|k| sr.groups.len() + k));
                     let mut groups = fallback;
                     if !pieces.is_empty() {
@@ -2493,7 +2833,8 @@ fn shape_runs(
                 }
                 return sr;
             }
-            let (pieces, mut fallback, tops) = satin_pieces(shape, opt, notes);
+            let (pieces, mut fallback, tops) =
+                satin_pieces(shape, opt, satin_entry, satin_exit, notes);
             if !pieces.is_empty() {
                 fallback.push(pieces);
             }
@@ -2513,6 +2854,21 @@ fn shape_runs(
                         Piece::reversible(run)
                     }
                 })
+                .collect();
+            ShapeRuns::new(vec![pieces], None)
+        }
+        (Geometry::Stroke { lines, .. }, Kind::Run)
+            if shape.part != Part::Fill
+                && lines.len() > 1
+                && lines.iter().all(|(_, closed)| !closed)
+                && p.run_repeats() == 1
+                && p.start.is_none()
+                && p.end.is_none() =>
+        {
+            let plain: Vec<_> = lines.iter().map(|(line, _)| line.clone()).collect();
+            let pieces = crate::stitch::stroke::joined(&plain, 0.01)
+                .into_iter()
+                .map(|l| Piece::reversible(running(&l, false, mm(p.run_len(f)), 1)))
                 .collect();
             ShapeRuns::new(vec![pieces], None)
         }
@@ -2937,6 +3293,17 @@ fn joined_satin(shapes: &[Shape], order: &[usize], pos: usize) -> Option<(Vec<us
 
 fn sew_order(shapes: &[Shape], opt: &PlanOptions) -> Vec<usize> {
     let n = shapes.len();
+    if let Some(proposed) = &opt.region_order
+        && proposed.len() == n
+    {
+        let mut seen = vec![false; n];
+        if proposed
+            .iter()
+            .all(|&i| i < n && !std::mem::replace(&mut seen[i], true))
+        {
+            return proposed.clone();
+        }
+    }
     if !opt.hat_order {
         let mut order: Vec<usize> = (0..n).collect();
         if opt.short_travel {
@@ -3045,31 +3412,126 @@ fn edges(g: &Geometry) -> (Vec<(P, P)>, f64) {
     }
 }
 
-/// How far apart two objects' stitches are: 0 where one is over the
-/// other (edges crossing, or one inside a fill).
-fn object_gap(a: &Geometry, b: &Geometry) -> f64 {
-    let inside = |f: &Geometry, o: &Geometry| match f {
-        Geometry::Fill { rings, rule } => {
-            let (e, _) = edges(o);
-            e.first()
-                .is_some_and(|&(p, _)| crate::geom::point_inside(rings, *rule, p))
+struct BoundedEdge {
+    segment: (P, P),
+    bounds: Bounds,
+}
+
+struct EdgeTree {
+    bounds: Bounds,
+    children: Option<Box<[EdgeTree; 2]>>,
+}
+
+const EDGE_LEAF_SIZE: usize = 8;
+
+impl EdgeTree {
+    fn build(edges: &mut [BoundedEdge]) -> Self {
+        let mut bounds = Bounds::empty();
+        for edge in edges.iter() {
+            bounds.add(edge.bounds.min);
+            bounds.add(edge.bounds.max);
         }
-        Geometry::Stroke { .. } => false,
-    };
-    if inside(a, b) || inside(b, a) {
-        return 0.0;
+        let children = if edges.len() > EDGE_LEAF_SIZE {
+            let x_axis = bounds.width() >= bounds.height();
+            let middle = edges.len() / 2;
+            let center = |edge: &BoundedEdge| {
+                let p = edge.bounds.center();
+                if x_axis { p.x } else { p.y }
+            };
+            edges.select_nth_unstable_by(middle, |a, b| center(a).total_cmp(&center(b)));
+            let (left, right) = edges.split_at_mut(middle);
+            Some(Box::new([Self::build(left), Self::build(right)]))
+        } else {
+            None
+        };
+        Self { bounds, children }
     }
-    let ((ea, wa), (eb, wb)) = (edges(a), edges(b));
-    let mut best = f64::INFINITY;
-    for &x in &ea {
-        for &y in &eb {
-            best = best.min(segment_gap(x, y));
-            if best == 0.0 {
-                return 0.0;
+
+    fn nearest(&self, edge: &BoundedEdge, edges: &[BoundedEdge], best: f64) -> f64 {
+        // A box is no farther away than any segment it contains.
+        if box_gap(&edge.bounds, &self.bounds) >= best {
+            return best;
+        }
+        match &self.children {
+            None => edges.iter().fold(best, |best, other| {
+                if box_gap(&edge.bounds, &other.bounds) < best {
+                    best.min(segment_gap(edge.segment, other.segment))
+                } else {
+                    best
+                }
+            }),
+            Some(children) => {
+                let (left, right) = edges.split_at(edges.len() / 2);
+                let [a, b] = children.as_ref();
+                if box_gap(&edge.bounds, &a.bounds) <= box_gap(&edge.bounds, &b.bounds) {
+                    b.nearest(edge, right, a.nearest(edge, left, best))
+                } else {
+                    a.nearest(edge, left, b.nearest(edge, right, best))
+                }
             }
         }
     }
-    (best - wa - wb).max(0.0)
+}
+
+struct ObjectEdges {
+    edges: Vec<BoundedEdge>,
+    tree: EdgeTree,
+    first: Option<P>,
+    reach: f64,
+}
+
+impl ObjectEdges {
+    fn new(geometry: &Geometry) -> Self {
+        let (segments, reach) = edges(geometry);
+        let first = segments.first().map(|&(p, _)| p);
+        let mut edges: Vec<_> = segments
+            .into_iter()
+            .map(|segment| {
+                let mut bounds = Bounds::empty();
+                bounds.add(segment.0);
+                bounds.add(segment.1);
+                BoundedEdge { segment, bounds }
+            })
+            .collect();
+        let tree = EdgeTree::build(&mut edges);
+        Self {
+            edges,
+            tree,
+            first,
+            reach,
+        }
+    }
+}
+
+/// How far apart two objects' stitches are: 0 where one is over the
+/// other (edges crossing, or one inside a fill).
+fn object_gap(a: &Geometry, b: &Geometry) -> f64 {
+    indexed_object_gap(a, &ObjectEdges::new(a), b, &ObjectEdges::new(b))
+}
+
+fn indexed_object_gap(a: &Geometry, ae: &ObjectEdges, b: &Geometry, be: &ObjectEdges) -> f64 {
+    let inside = |geometry: &Geometry, first: Option<P>| match geometry {
+        Geometry::Fill { rings, rule } => {
+            first.is_some_and(|p| crate::geom::point_inside(rings, *rule, p))
+        }
+        Geometry::Stroke { .. } => false,
+    };
+    if inside(a, be.first) || inside(b, ae.first) {
+        return 0.0;
+    }
+    let (small, large) = if ae.edges.len() <= be.edges.len() {
+        (ae, be)
+    } else {
+        (be, ae)
+    };
+    let mut best = f64::INFINITY;
+    for edge in &small.edges {
+        best = large.tree.nearest(edge, &large.edges, best);
+        if best == 0.0 || best - ae.reach - be.reach <= 0.0 {
+            return 0.0;
+        }
+    }
+    (best - ae.reach - be.reach).max(0.0)
 }
 
 /// Objects nearer than this (units) may be over one another once sewn
@@ -3144,18 +3606,22 @@ fn short_tour(shapes: &[Shape], bounds: &[Bounds], stretch: &mut [usize]) {
     let m = stretch.len();
     let b: Vec<Bounds> = stretch.iter().map(|&i| bounds[i]).collect();
     let exact = m <= TOUR_MAX;
+    let edges: Vec<std::cell::OnceCell<ObjectEdges>> =
+        (0..m).map(|_| std::cell::OnceCell::new()).collect();
     // The gap between each two, and whether they must keep their order.
     let mut gap = vec![vec![0.0; m]; m];
     let mut over = vec![vec![false; m]; m];
     for x in 0..m {
         for y in x + 1..m {
             let boxes = box_gap(&b[x], &b[y]);
-            let g = if !exact {
-                boxes
-            } else if boxes > NEAR.max(LAYERED) {
+            let g = if !exact || boxes > NEAR.max(LAYERED) {
                 boxes
             } else {
-                object_gap(&shapes[stretch[x]].geometry, &shapes[stretch[y]].geometry)
+                let a = &shapes[stretch[x]].geometry;
+                let b = &shapes[stretch[y]].geometry;
+                let ae = edges[x].get_or_init(|| ObjectEdges::new(a));
+                let be = edges[y].get_or_init(|| ObjectEdges::new(b));
+                indexed_object_gap(a, ae, b, be)
             };
             gap[x][y] = g;
             gap[y][x] = g;
@@ -3305,6 +3771,7 @@ fn effective_geometry_cached(
             P::new(bounds[i].max.x + reach, bounds[i].max.y + reach),
         );
         let mut above: Vec<Vec<Polyline>> = Vec::new();
+        let mut borders = Vec::new();
         for &j in &on_top {
             let c = cover[j].get_or_insert_with(|| {
                 kept.coverage(&shapes[j]).map(|(r, f)| {
@@ -3333,15 +3800,37 @@ fn effective_geometry_cached(
                 boolean::simplify_rings(&boolean::clip_normalized_to_rect(&c.rings, lo, hi), 0.5)
             };
             if !piece.is_empty() {
-                above.push(piece);
+                let satin = &shapes[j];
+                let narrow_border = satin.params.kind == Some(Kind::Satin)
+                    && matches!(&satin.geometry, Geometry::Stroke { lines, .. }
+                        if !lines.is_empty() && lines.iter().all(|(_, closed)| *closed))
+                    && (1.0..=1.8).contains(
+                        &satin
+                            .params
+                            .width
+                            .unwrap_or_else(|| default_satin_width(satin)),
+                    );
+                if narrow_border && opt.overlap > 2.8 {
+                    borders.push(boolean::offset(&piece, FillRule::EvenOdd, -2.8));
+                } else {
+                    above.push(piece);
+                }
             }
         }
-        if above.is_empty() {
+        if above.is_empty() && borders.is_empty() {
             cache.insert(key, out[i].clone());
             continue;
         }
         let covered = boolean::simplify_rings(&boolean::union_normalized(&above), 0.5);
-        let shrunk = boolean::offset(&covered, FillRule::EvenOdd, -opt.overlap);
+        let mut shrunk = boolean::offset(&covered, FillRule::EvenOdd, -opt.overlap);
+        if !borders.is_empty() {
+            borders.push(shrunk);
+            let parts: Vec<_> = borders
+                .into_iter()
+                .map(|r| (r, FillRule::EvenOdd))
+                .collect();
+            shrunk = boolean::union(&parts);
+        }
         if shrunk.is_empty() {
             cache.insert(key, out[i].clone());
             continue;
@@ -3416,6 +3905,89 @@ pub fn plan(name: &str, shapes: &[Shape], opt: &PlanOptions) -> Design {
     plan_cached(name, shapes, opt, &mut PlanCache::default())
 }
 
+/// Compare region orders after the fill routes have been planned.
+pub fn optimize_region_order(
+    name: &str,
+    shapes: &[Shape],
+    options: &PlanOptions,
+    baseline: Design,
+) -> Design {
+    region_tour::optimize_joint(name, shapes, options, baseline)
+}
+
+/// Evaluate graph routing for the requested fills together. Retry with the
+/// original routing on any object with more internal trims or newly visible
+/// travel. If a local rollback cannot fix the whole plan, keep the baseline.
+pub fn guarded_fill_graph(
+    name: &str,
+    shapes: &[Shape],
+    options: &PlanOptions,
+) -> (Design, Vec<String>) {
+    let mut cache = PlanCache::default();
+    let mut baseline_options = options.clone();
+    baseline_options.fill_graph_objects.clear();
+    let baseline = plan_cached(name, shapes, &baseline_options, &mut cache);
+    let visible = |d: &Design| {
+        let mut counts = vec![(0, 0); shapes.len()];
+        for e in crate::checks::exposed_travel(d) {
+            if e.rows >= crate::checks::EXPOSED_ROWS
+                && e.how != TravelHow::Open
+                && let Some((count, rows)) = counts.get_mut(e.shape)
+            {
+                *count += 1;
+                *rows += e.rows;
+            }
+        }
+        counts
+    };
+    let base_visible = visible(&baseline);
+    let base_issues = crate::checks::machine_issues(&baseline, options);
+    let base_trims = baseline.internal_trim_counts();
+    let mut opt = options.clone();
+    for _ in 0..4 {
+        if opt.fill_graph_objects.is_empty() {
+            break;
+        }
+        let candidate = plan_cached(name, shapes, &opt, &mut cache);
+        let trims = candidate.internal_trim_counts();
+        let exposure = visible(&candidate);
+        let issues = crate::checks::machine_issues(&candidate, options);
+        let new_issues: Vec<_> = issues
+            .iter()
+            .filter(|issue| !base_issues.contains(issue))
+            .collect();
+        let rejected: std::collections::HashSet<&str> = shapes
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| {
+                trims[*i] > base_trims[*i]
+                    || exposure[*i] > base_visible[*i]
+                    || new_issues.iter().any(|issue| issue.shape == Some(*i))
+            })
+            .map(|(_, shape)| shape.id.as_str())
+            .collect();
+        if rejected.is_empty()
+            && candidate.trim_count() < baseline.trim_count()
+            && candidate.covered == baseline.covered
+            && candidate
+                .per_shape
+                .iter()
+                .zip(&baseline.per_shape)
+                .all(|(&a, &b)| (a > 0) == (b > 0))
+            && new_issues.is_empty()
+        {
+            return (candidate, opt.fill_graph_objects);
+        }
+        let before = opt.fill_graph_objects.len();
+        opt.fill_graph_objects
+            .retain(|id| !rejected.contains(id.as_str()));
+        if opt.fill_graph_objects.len() == before {
+            break;
+        }
+    }
+    (baseline, Vec::new())
+}
+
 /// [`plan`], reusing what `cache` kept from the last run where nothing it
 /// depends on changed.
 pub fn plan_cached(
@@ -3454,6 +4026,28 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
         "{:?}",
         PlanOptions {
             narrow_satin: 0.0,
+            region_order: None,
+            region_endpoints: Vec::new(),
+            region_entries: false,
+            repair_fill_breaks: Vec::new(),
+            repair_fill_joins: Vec::new(),
+            repair_fill_turns: Vec::new(),
+            postman_python: None,
+            postman_budget_ms: None,
+            postman_fills: Vec::new(),
+            fixed_fill_routes: Vec::new(),
+            record_fill_routes: false,
+            retrace_limit: 0.0,
+            retrace_network: false,
+            retrace_entries: Vec::new(),
+            retrace_internal: Vec::new(),
+            fill_from_far_end: Vec::new(),
+            defer_blocking_rows: Vec::new(),
+            search_fill_detours: Vec::new(),
+            closest_join_exits: Vec::new(),
+            satin_entry_targets: Vec::new(),
+            satin_exit_targets: Vec::new(),
+            fill_edge_walk_internal: Vec::new(),
             ..opt.clone()
         }
     );
@@ -3507,12 +4101,22 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
         stitch_shapes: Vec::new(),
         travels: Vec::new(),
         satin_columns: Vec::new(),
+        fill_routes: if opt.postman_python.is_some() || opt.record_fill_routes {
+            vec![None; shapes.len()]
+        } else {
+            Vec::new()
+        },
+        retraced_mm: 0.0,
+        network_retraces: 0,
+        reconnected_entries: 0,
     };
     // What each shape covers and where it is, worked out when travel first
     // looks for cover.
     let covers: RefCell<Vec<Option<Cover>>> = RefCell::new(vec![None; shapes.len()]);
     let shape_bounds: RefCell<Option<Vec<Bounds>>> = RefCell::new(None);
     let mut cursor: Option<P> = None;
+    // Do not retrace a connection that itself already retraced a run.
+    let mut retrace_floor = 0;
     // Set by the last object: cut before the next run, or pause before
     // the next object.
     let mut force_trim = false;
@@ -3541,6 +4145,7 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
         }
         // The fill's travel ring, worked out when a gap first needs it.
         let travel: std::cell::OnceCell<Rc<Vec<Polyline>>> = std::cell::OnceCell::new();
+        let perimeter = std::cell::OnceCell::new();
         // A tatami fill's rows sewn so far (when it's in several
         // sections): the way to the next section goes straight across the
         // fill only where that isn't over them.
@@ -3583,6 +4188,11 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
             .params
             .start
             .and_then(|t| outline_at(&shape.geometry, t));
+        let closest_exit = opt
+            .closest_join_exits
+            .iter()
+            .rev()
+            .find_map(|&(idx, p)| (idx == si).then_some(p));
         let end_at = shape
             .params
             .end
@@ -3610,6 +4220,8 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
         };
         let covered: std::cell::OnceCell<Option<(Vec<Polyline>, FillRule)>> =
             std::cell::OnceCell::new();
+        let edge_rails: std::cell::OnceCell<Option<edge_walk::EdgeRails>> =
+            std::cell::OnceCell::new();
         // This shape's stitches: kept from last time when its outline, what's
         // left of it after overlaps, its settings and the options are the same.
         let key = {
@@ -3627,6 +4239,32 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
             // meander's seed from the uid.
             shape.color.hash(&mut h);
             shape.uid.hash(&mut h);
+            if let Some(p) = closest_exit {
+                1u8.hash(&mut h);
+                p.x.to_bits().hash(&mut h);
+                p.y.to_bits().hash(&mut h);
+            } else {
+                0u8.hash(&mut h);
+            }
+            let satin_entry = opt
+                .satin_entry_targets
+                .iter()
+                .rev()
+                .find_map(|&(idx, p)| (idx == si).then_some(p));
+            let satin_exit = opt
+                .satin_exit_targets
+                .iter()
+                .rev()
+                .find_map(|&(idx, p)| (idx == si).then_some(p));
+            for pt in [satin_entry, satin_exit] {
+                if let Some(p) = pt {
+                    1u8.hash(&mut h);
+                    p.x.to_bits().hash(&mut h);
+                    p.y.to_bits().hash(&mut h);
+                } else {
+                    0u8.hash(&mut h);
+                }
+            }
             opt_key.hash(&mut h);
             h.finish()
         };
@@ -3635,12 +4273,42 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
             Some(hit) => hit.clone(),
             None => {
                 let mut notes = Vec::new();
-                let sr = shape_runs_guarded(shape, shape_geometry, opt, &mut notes);
+                let satin_entry = opt
+                    .satin_entry_targets
+                    .iter()
+                    .rev()
+                    .find_map(|&(idx, p)| (idx == si).then_some(p));
+                let satin_exit = opt
+                    .satin_exit_targets
+                    .iter()
+                    .rev()
+                    .find_map(|&(idx, p)| (idx == si).then_some(p));
+                let sr = shape_runs_guarded(
+                    shape,
+                    shape_geometry,
+                    opt,
+                    closest_exit,
+                    satin_entry,
+                    satin_exit,
+                    &mut notes,
+                );
                 cache.runs.insert(key, (sr.clone(), notes.clone()));
                 (sr, notes)
             }
         };
+        let use_fill_graph = opt.fill_graph_objects.contains(&shape.id);
+        let repair_breaks = opt.repair_fill_breaks.contains(&si);
+        let search_postman = opt.postman_fills.contains(&si);
         design.notes.extend(notes.into_iter().map(|n| (si, n)));
+        if trim_report()
+            && use_fill_graph
+            && let Some((rings, rule)) = &sr.area
+        {
+            eprintln!(
+                "fill section graph: {} connected parts after overlap removal",
+                crate::boolean::parts(rings, *rule).len()
+            );
+        }
         if sr.groups.iter().all(|g| g.is_empty()) {
             continue;
         }
@@ -3741,6 +4409,116 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
             };
             begins.iter().any(|&q| zone.joined(p, near, q))
         };
+        // The outline can be close while every actual starting stitch is far
+        // away. Score the exit against starts of the next fill's first group.
+        let search_endpoints = opt.region_endpoints.contains(&si);
+        let endpoint_cost = |next_pos: usize| {
+            let j = order[next_pos];
+            let next = &shapes[j];
+            let next_exit = opt
+                .closest_join_exits
+                .iter()
+                .rev()
+                .find_map(|&(idx, p)| (idx == j).then_some(p));
+            let next_satin_entry = opt
+                .satin_entry_targets
+                .iter()
+                .rev()
+                .find_map(|&(idx, p)| (idx == j).then_some(p));
+            let next_satin_exit = opt
+                .satin_exit_targets
+                .iter()
+                .rev()
+                .find_map(|&(idx, p)| (idx == j).then_some(p));
+            let sr = shape_runs_guarded(
+                next,
+                &geometry[j],
+                opt,
+                next_exit,
+                next_satin_entry,
+                next_satin_exit,
+                &mut Vec::new(),
+            );
+            let starts = sr
+                .groups
+                .iter()
+                .find(|g| !g.is_empty())
+                .into_iter()
+                .flatten()
+                .flat_map(|p| {
+                    p.pts
+                        .iter()
+                        .take(if p.ring {
+                            p.pts.len().saturating_sub(1)
+                        } else {
+                            1
+                        })
+                        .chain(p.alt.iter().filter_map(|alt| alt.first()))
+                })
+                .copied()
+                .collect::<Vec<_>>();
+            let next_hides = match next.params.kind.unwrap_or(Kind::Fill) {
+                Kind::Fill => next.params.fill_spacing(&opt.fabric) <= HIDING_SPACING,
+                Kind::Satin => next.params.satin_spacing(&opt.fabric) <= HIDING_SPACING,
+                _ => false,
+            };
+            let own = sr.area.filter(|_| next_hides);
+            let (order, covers, shape_bounds) = (&order, &covers, &shape_bounds);
+            let mut scores = HashMap::new();
+            move |p: P| {
+                *scores
+                    .entry([p.x.to_bits(), p.y.to_bits()])
+                    .or_insert_with(|| {
+                        let mut nearby: Vec<_> = starts.iter().map(|&q| (p.dist(q), q)).collect();
+                        let by_gap = |a: &(f64, P), b: &(f64, P)| a.0.total_cmp(&b.0);
+                        if nearby.len() > 4 {
+                            nearby.select_nth_unstable_by(4, by_gap);
+                            nearby.truncate(4);
+                        }
+                        nearby.sort_by(by_gap);
+                        let Some(&(gap, _)) = nearby.first() else {
+                            return (0, 0.0);
+                        };
+                        if gap <= opt.max_jump_no_trim {
+                            return (0, gap);
+                        }
+                        if gap <= opt.travel_route
+                            && let Some(zone) = hidden_zone(
+                                shapes,
+                                order,
+                                next_pos,
+                                own.as_ref(),
+                                &[],
+                                p,
+                                opt.travel_route,
+                                &mut covers.borrow_mut(),
+                                &mut shape_bounds.borrow_mut(),
+                                kept,
+                            )
+                        {
+                            if let Some((length, _)) = nearby.into_iter().find(|&(gap, q)| {
+                                gap <= opt.travel_route && zone.joined(p, opt.max_jump_no_trim, q)
+                            }) {
+                                return (0, length);
+                            }
+                        }
+                        (1, gap)
+                    })
+            }
+        };
+        let mut exit_cost = next_at
+            .filter(|&at| {
+                let next = &shapes[order[at]];
+                search_endpoints
+                    && next_reach.is_some()
+                    && matches!(
+                        next.params.kind.unwrap_or(Kind::Fill),
+                        Kind::Fill | Kind::Satin | Kind::Run
+                    )
+                    && next.params.start.is_none()
+                    && next.params.via.is_none()
+            })
+            .map(endpoint_cost);
         // The stitches from the last run (ending at `prev`) to a piece
         // starting at `start`, when the thread needn't be cut between
         // them; and whether they're a bridge in the open.
@@ -4042,6 +4820,159 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                         across = None;
                     }
                 }
+                if across.is_none()
+                    && same_shape
+                    && is_tatami
+                    && !opt.over_sewn
+                    && use_fill_graph
+                    && gap <= opt.travel_route
+                    && !fill_sewn.borrow().is_empty()
+                {
+                    let rows = fill_sewn.borrow();
+                    if let Some(path) = zones
+                        .get(&(Vec::new(), [prev.x.to_bits(), prev.y.to_bits()]))
+                        .and_then(|z| z.ways.as_ref())
+                        .and_then(|z| {
+                            z.route_avoiding_rows(
+                                prev,
+                                start,
+                                opt.travel_route,
+                                opt.max_jump_no_trim,
+                                &rows,
+                            )
+                        })
+                        && over_sewn(
+                            prev,
+                            &path,
+                            start,
+                            &rows,
+                            &mut later_zone,
+                            || {
+                                hidden_zone(
+                                    shapes,
+                                    &order,
+                                    pos,
+                                    None,
+                                    &[],
+                                    prev,
+                                    opt.travel_route,
+                                    &mut covers.borrow_mut(),
+                                    &mut shape_bounds.borrow_mut(),
+                                    kept,
+                                )
+                            },
+                            0.0,
+                        ) <= FEW_ROWS
+                    {
+                        how.set(TravelHow::Under);
+                        across = Some(path);
+                    }
+                }
+                if across.is_none()
+                    && same_shape
+                    && is_tatami
+                    && opt.search_fill_detours.contains(&si)
+                    && let Some((rings, rule)) = sr.area.as_ref()
+                    && let Some((stock, stock_rule)) = covered.get().and_then(Option::as_ref)
+                {
+                    let max_len = opt.travel_route.max(opt.retrace_limit);
+                    let rings_by_inset = perimeter.get_or_init(|| {
+                        [5.0, 2.5, 1.0].map(|inset| inset_travel_ring(rings, *rule, inset))
+                    });
+                    let sewn_rows = fill_sewn.borrow();
+                    let rows = sewn_rows.as_slice();
+                    let edge_paths = rings_by_inset.iter().flat_map(|ring| {
+                        [false, true].into_iter().filter_map(|longer| {
+                            let path = walk_perimeter(ring, prev, start, max_len, longer)?;
+                            Some((path, TravelHow::Edge))
+                        })
+                    });
+                    let ground = zones
+                        .get(&(Vec::new(), [prev.x.to_bits(), prev.y.to_bits()]))
+                        .and_then(|z| z.ways.as_deref());
+                    let covered_at = |p| {
+                        crate::geom::point_inside(stock, *stock_rule, p)
+                            || ground.is_some_and(|zone| zone.contains(p))
+                    };
+                    let interior_paths = ground.into_iter().flat_map(|zone| {
+                        [0.0, 3.0, 15.0, 35.0]
+                            .into_iter()
+                            .filter_map(move |penalty| {
+                                let path = zone.route_penalizing_rows(
+                                    prev,
+                                    start,
+                                    max_len,
+                                    opt.max_jump_no_trim,
+                                    rows,
+                                    penalty,
+                                )?;
+                                Some((path, TravelHow::Under))
+                            })
+                    });
+                    let best = edge_paths
+                        .chain(interior_paths)
+                        .filter_map(|(mut path, kind)| {
+                            path.insert(0, prev);
+                            path.push(start);
+                            dedupe(&mut path, opt.min_stitch);
+                            let length = crate::geom::polyline_length(&path);
+                            if length > max_len
+                                || !path[1..path.len() - 1].iter().copied().all(covered_at)
+                                || !path.windows(2).all(|w| {
+                                    let samples = (w[0].dist(w[1])).ceil() as usize;
+                                    (1..samples).all(|i| {
+                                        covered_at(w[0].lerp(w[1], i as f64 / samples as f64))
+                                    })
+                                })
+                            {
+                                return None;
+                            }
+                            let crossed = over_sewn(
+                                prev,
+                                &path[1..path.len() - 1],
+                                start,
+                                rows,
+                                &mut later_zone,
+                                || {
+                                    hidden_zone(
+                                        shapes,
+                                        &order,
+                                        pos,
+                                        None,
+                                        &[],
+                                        prev,
+                                        max_len,
+                                        &mut covers.borrow_mut(),
+                                        &mut shape_bounds.borrow_mut(),
+                                        kept,
+                                    )
+                                },
+                                0.0,
+                            );
+                            // Skip detours that would trip the exposed-travel
+                            // guardrail so one exposed break doesn't cause the
+                            // entire region's valid detours to be rejected.
+                            if crossed >= crate::checks::EXPOSED_ROWS {
+                                return None;
+                            }
+                            Some((crossed, length, path, kind))
+                        })
+                        .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+                    if let Some((crossed, length, path, kind)) = best {
+                        if trim_report() {
+                            eprintln!(
+                                "detour {}: {:.1} mm over {crossed} earlier rows",
+                                shape.id,
+                                length / 10.0
+                            );
+                        }
+                        // Crossings here rank complete candidate paths. The
+                        // region tour checks exposed stretches on the emitted
+                        // stitches, including cover stitched later.
+                        how.set(kind);
+                        across = Some(path[1..path.len() - 1].to_vec());
+                    }
+                }
                 // Or in the open, where the document says gaps this short are
                 // sewn across.
                 if across.is_none() && gap <= opt.connect {
@@ -4126,7 +5057,32 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
         let mut queue: std::collections::VecDeque<(usize, Vec<Piece>)> =
             std::collections::VecDeque::new();
         let mut parts: Vec<Vec<(usize, Vec<Piece>)>> = Vec::new();
-        if !sr.islands.is_empty() && start_at.is_none() && end_at.is_none() {
+        let record = (opt.postman_python.is_some() || opt.record_fill_routes)
+            && shape.params.kind.unwrap_or(Kind::Fill) == Kind::Fill
+            && sr.area.is_some()
+            && start_at.is_none()
+            && end_at.is_none();
+        let route_geometry = record.then(|| geometry_key(shape_geometry));
+        let fixed_route = opt
+            .fixed_fill_routes
+            .get(si)
+            .and_then(Option::as_deref)
+            .filter(|route| route_geometry == Some(route.geometry));
+        let mut route = route_geometry.map(|geometry| FillRoute {
+            geometry,
+            groups: Vec::new(),
+            entry: None,
+            exit: None,
+        });
+        let mut selected_entry_travel = None;
+        if let Some(fixed) = fixed_route {
+            queue.extend(
+                fixed
+                    .groups
+                    .iter()
+                    .map(|(gi, group)| (*gi, group.iter().cloned().map(Piece::fixed).collect())),
+            );
+        } else if !sr.islands.is_empty() && start_at.is_none() && end_at.is_none() {
             for (gi, (group, of)) in sr.groups.into_iter().zip(&sr.islands).enumerate() {
                 for (piece, &k) in group.into_iter().zip(of) {
                     if parts.len() <= k {
@@ -4164,6 +5120,9 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
             let Some((gi, mut group)) = queue.pop_front() else {
                 break;
             };
+            if let Some(route) = &mut route {
+                route.groups.push((gi, Vec::new()));
+            }
             // The group's thread: the object's, unless the group names one.
             let group_color = sr
                 .colors
@@ -4192,6 +5151,132 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
             }
             let block_index = design.blocks.len() - 1;
             let block = design.blocks.last_mut().unwrap();
+            if fixed_route.is_some()
+                && opt.retrace_entries.contains(&si)
+                && route.as_ref().is_some_and(|route| route.entry.is_none())
+                && !same_shape
+                && !force_trim
+                && shape.params.via.is_none()
+                && let (Some(prev), Some((last, earlier))) = (cursor, block.runs.split_last())
+                && let Some(first) = group.first().and_then(|piece| piece.pts.first()).copied()
+                && connect(prev, first, false, false).0.is_none()
+            {
+                let current = last.pts.get(retrace_floor..).unwrap_or_default();
+                let network = sewn_graph::Search::new(earlier, current, opt.retrace_limit);
+                let score = |change: FillEntryChange| {
+                    let p = change.point(&group);
+                    (
+                        network
+                            .as_ref()
+                            .map_or(prev.dist(p), |graph| graph.approach(p)),
+                        change,
+                    )
+                };
+                let mut changes = FillEntryChange::candidates(&group)
+                    .into_iter()
+                    .map(score)
+                    .collect::<Vec<_>>();
+                changes.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let replay = |pieces: &[Piece],
+                              connect: &mut dyn FnMut(
+                    P,
+                    P,
+                    bool,
+                    bool,
+                )
+                    -> (Option<Vec<P>>, bool)| {
+                    let saved = fill_sewn.borrow().len();
+                    let left = left_fill.get();
+                    let mut cursor = None;
+                    let mut cuts = 0;
+                    for piece in pieces {
+                        let mut pts = piece.pts.clone();
+                        dedupe(&mut pts, opt.min_stitch);
+                        if !sewable(&pts, opt.min_stitch) {
+                            continue;
+                        }
+                        let (_, rows, next_left) = after(&piece.pts, None, gi);
+                        left_fill.set(next_left);
+                        if let Some(p) = cursor
+                            && connect(p, pts[0], false, true).0.is_none()
+                        {
+                            cuts += 1;
+                        }
+                        fill_sewn.borrow_mut().extend(rows.into_iter().flatten());
+                        cursor = pts.last().copied();
+                    }
+                    if let (Some(p), Some(q)) = (
+                        cursor,
+                        queue
+                            .iter()
+                            .flat_map(|(_, group)| group.iter())
+                            .find_map(|piece| piece.pts.first()),
+                    ) && connect(p, *q, false, true).0.is_none()
+                    {
+                        cuts += 1;
+                    }
+                    fill_sewn.borrow_mut().truncate(saved);
+                    left_fill.set(left);
+                    cuts
+                };
+                let baseline = replay(&group, &mut connect);
+                let mut tested: Vec<P> = Vec::new();
+                let mut chosen = None;
+                let mut best_cost = (usize::MAX, f64::INFINITY);
+                for (_, change) in changes {
+                    let target = change.point(&group);
+                    if target == first || tested.iter().any(|p| p.dist(target) < opt.min_stitch) {
+                        continue;
+                    }
+                    if tested.len() >= 12 {
+                        break;
+                    }
+                    tested.push(target);
+                    let mut onward = |p| {
+                        let (path, _) = connect(p, target, false, false);
+                        let kind = how.get();
+                        (kind != TravelHow::Open && kind != TravelHow::Blend)
+                            .then_some((path?, kind))
+                    };
+                    let connection = if let Some((path, how)) = onward(prev) {
+                        RetracedConnection {
+                            back: Vec::new(),
+                            path,
+                            how,
+                            length: 0.0,
+                        }
+                    } else if let Some(way) = network
+                        .as_ref()
+                        .and_then(|graph| graph.connect(target, opt.min_stitch, onward))
+                    {
+                        way
+                    } else {
+                        continue;
+                    };
+                    let mut changed = group.clone();
+                    change.apply(&mut changed);
+                    let internal = replay(&changed, &mut connect);
+                    if internal > baseline {
+                        continue;
+                    }
+                    let mut line = vec![connection.back.last().copied().unwrap_or(prev)];
+                    line.extend(connection.path.iter().copied());
+                    line.push(target);
+                    let cost = (
+                        internal,
+                        connection.length + crate::geom::polyline_length(&line),
+                    );
+                    if cost.1 <= opt.retrace_limit && cost < best_cost {
+                        best_cost = cost;
+                        chosen = Some((changed, target, connection));
+                    }
+                }
+                if let Some((changed, target, connection)) = chosen {
+                    group = changed;
+                    selected_entry_travel = Some((target, connection));
+                    design.reconnected_entries += 1;
+                }
+            }
             // The object's end point: in its last group, the piece that can
             // end nearest it is kept for last, and sewn so it does.
             let mut ender = (gi == last_group).then_some(end_at).flatten().map(|e| {
@@ -4217,6 +5302,12 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                     .unwrap_or((0, false))
             });
             let mut first = gi == 0;
+            let search_entry = opt.region_entries
+                && search_endpoints
+                && first
+                && !same_shape
+                && !force_trim
+                && !block.runs.is_empty();
             // A fill's sections, where going to the nearest each time
             // would take the thread over rows already sewn: the order
             // (and which way each is sewn) that doesn't.
@@ -4356,7 +5447,127 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
             } else {
                 None
             };
-            if let Some(order) = columns {
+            if fixed_route.is_some() {
+                let from_far_end = opt.fill_from_far_end.contains(&si);
+                let defer_rows = opt.defer_blocking_rows.contains(&si);
+                if gi == last_group && (from_far_end || defer_rows) && group.len() > 3 {
+                    let ends = |(i, reverse): (usize, bool)| {
+                        let pts = &group[i].pts;
+                        let (a, b) = (pts[0], *pts.last().unwrap());
+                        if reverse { (b, a) } else { (a, b) }
+                    };
+                    let from = cursor.filter(|_| !block.runs.is_empty());
+                    let mut replay = |group: &[Piece], order: &[(usize, bool)]| {
+                        let saved = fill_sewn.borrow().len();
+                        let saved_left = left_fill.get();
+                        let mut position = from;
+                        let mut cuts = Vec::new();
+                        for (at, &(i, reverse)) in order.iter().enumerate() {
+                            let mut raw = group[i].pts.clone();
+                            if reverse {
+                                raw.reverse();
+                            }
+                            let mut pts = raw.clone();
+                            dedupe(&mut pts, opt.min_stitch);
+                            if !sewable(&pts, opt.min_stitch) {
+                                continue;
+                            }
+                            let (_, rows, left) = after(&raw, None, gi);
+                            left_fill.set(left);
+                            if let Some(prev) = position
+                                && connect(
+                                    prev,
+                                    pts[0],
+                                    at == 0 && force_trim,
+                                    at > 0 || same_shape,
+                                )
+                                .0
+                                .is_none()
+                            {
+                                cuts.push(at);
+                            }
+                            fill_sewn.borrow_mut().extend(rows.into_iter().flatten());
+                            position = pts.last().copied();
+                        }
+                        fill_sewn.borrow_mut().truncate(saved);
+                        left_fill.set(saved_left);
+                        cuts
+                    };
+                    let mut order = (0..group.len()).map(|i| (i, false)).collect::<Vec<_>>();
+                    if from_far_end {
+                        order = section_graph::fill_back_from_far_end(order, ends, |trial| {
+                            replay(&group, trial)
+                        });
+                    }
+                    if defer_rows
+                        && let (Some(python), Some(raw_area)) =
+                            (&opt.postman_python, sr.area.as_ref())
+                    {
+                        let cuts = replay(&group, &order);
+                        let mut bounds = Bounds::empty();
+                        for &p in raw_area.0.iter().flatten() {
+                            bounds.add(p);
+                        }
+                        let zone = Zone::new(&[(&raw_area.0, raw_area.1)], bounds);
+                        let split = section_graph::split_at_underpath(
+                            &group,
+                            &cuts,
+                            |a, b| {
+                                let mut path = zone.as_ref()?.route_from(
+                                    a,
+                                    b,
+                                    opt.travel_route,
+                                    opt.max_jump_no_trim,
+                                )?;
+                                path.insert(0, a);
+                                Some(path)
+                            },
+                            opt.min_stitch,
+                        );
+                        if let Some((parts, blockers)) = split {
+                            let start = (0..parts.len()).map(|i| (i, false)).collect();
+                            let area = covered
+                                .get_or_init(|| Some(grown(raw_area)))
+                                .as_ref()
+                                .unwrap();
+                            let ring =
+                                travel.get_or_init(|| kept.travel_ring(&raw_area.0, raw_area.1));
+                            eprintln!(
+                                "defer {}: {} fragments, {} blocking fragments",
+                                shape.id,
+                                parts.len(),
+                                blockers.len()
+                            );
+                            let candidate = postman_probe::solve(
+                                &parts,
+                                start,
+                                area,
+                                raw_area,
+                                ring,
+                                opt,
+                                Some(python),
+                                &shape.id,
+                                &blockers,
+                                (from, None),
+                                &mut replay,
+                            );
+                            if replay(&parts, &candidate).len() < cuts.len() {
+                                group = parts;
+                                order = candidate;
+                            }
+                        }
+                    }
+                    let mut original: Vec<_> = group.drain(..).map(Some).collect();
+                    group.extend(order.into_iter().map(|(i, reverse)| {
+                        let mut piece = original[i].take().unwrap();
+                        if reverse {
+                            piece.pts.reverse();
+                        }
+                        piece
+                    }));
+                }
+                planned = true;
+            } else if let Some(order) = columns {
                 let mut from: Vec<Option<Piece>> = group.drain(..).map(Some).collect();
                 for (i, turned, leave) in order {
                     let Some(mut piece) = from[i].take() else {
@@ -4381,11 +5592,11 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                 }
                 planned = true;
             } else if is_tatami
-                && gi == last_group
+                && (gi == last_group || use_fill_graph || search_entry || repair_breaks)
                 && start_at.is_none()
                 && end_at.is_none()
                 && let Some(area) = covered.get_or_init(|| sr.area.as_ref().map(grown)).as_ref()
-                && let Some(order) = section_order(
+                && let Some(mut order) = section_order(
                     &group,
                     cursor,
                     area,
@@ -4394,8 +5605,186 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                         kept.travel_ring(rings, *rule)
                     }),
                     opt,
+                    use_fill_graph,
+                    gi == last_group,
                 )
+                .or_else(|| {
+                    ((repair_breaks
+                        || search_postman
+                        || search_entry
+                        || exit_cost.is_some()
+                            && gi == last_group
+                            && queue.is_empty()
+                            && parts.is_empty())
+                        && !group.is_empty()
+                        && group.iter().all(|p| !p.ring && p.alt.is_some()))
+                    .then(|| nearest_section_order(&group, cursor))
+                })
             {
+                let graph_reconnect = group.len() > 6 && use_fill_graph;
+                let mut exit_cost = exit_cost
+                    .as_mut()
+                    .filter(|_| gi == last_group && queue.is_empty() && parts.is_empty());
+                if graph_reconnect
+                    || exit_cost.is_some()
+                    || search_entry
+                    || repair_breaks
+                    || search_postman
+                {
+                    let before = cursor.filter(|_| !block.runs.is_empty());
+                    let next_entry = next_reach.as_ref().and_then(|(cover, ends)| {
+                        let previous_exit = order.last().and_then(|&(i, rev)| {
+                            if rev {
+                                group[i].alt.as_ref()?.last().copied()
+                            } else {
+                                group[i].pts.last().copied()
+                            }
+                        })?;
+                        ends.iter()
+                            .copied()
+                            .chain(
+                                cover
+                                    .iter()
+                                    .flat_map(|(rings, _)| rings.iter().flatten().copied()),
+                            )
+                            .min_by(|a, b| a.dist(previous_exit).total_cmp(&b.dist(previous_exit)))
+                    });
+                    let mut replay_pieces = |group: &[Piece], trial: &[(usize, bool)]| {
+                        let rows = fill_sewn.borrow().len();
+                        let left = left_fill.get();
+                        let mut previous = before;
+                        let mut cuts = Vec::new();
+                        for (k, &(i, turned)) in trial.iter().enumerate() {
+                            let piece = &group[i];
+                            let planned = if turned {
+                                piece.alt.as_ref().unwrap()
+                            } else {
+                                &piece.pts
+                            };
+                            let sewn = if turned {
+                                piece.alt_sewn.as_ref()
+                            } else {
+                                piece.sewn.as_ref()
+                            };
+                            let mut pts = sewn.unwrap_or(planned).clone();
+                            dedupe(&mut pts, opt.min_stitch);
+                            if !sewable(&pts, opt.min_stitch) {
+                                continue;
+                            }
+                            let (_, next_rows, next_left) = after(planned, None, gi);
+                            left_fill.set(next_left);
+                            if let Some(prev) = previous
+                                && connect(prev, pts[0], k == 0 && force_trim, k > 0 || same_shape)
+                                    .0
+                                    .is_none()
+                            {
+                                cuts.push(k);
+                            }
+                            fill_sewn
+                                .borrow_mut()
+                                .extend(next_rows.into_iter().flatten());
+                            previous = pts.last().copied();
+                        }
+                        fill_sewn.borrow_mut().truncate(rows);
+                        left_fill.set(left);
+                        cuts
+                    };
+                    if (use_fill_graph || opt.repair_fill_turns.contains(&si))
+                        && gi == last_group
+                        && !opt.hat_order
+                    {
+                        let raw = sr.area.as_ref().unwrap();
+                        let mut bounds = Bounds::empty();
+                        raw.0.iter().flatten().for_each(|&p| bounds.add(p));
+                        let zone = Zone::new(&[(&raw.0, raw.1)], bounds);
+                        let angle = shape.params.fill_angle().to_radians();
+                        order = section_graph::underpath_first(
+                            &mut group,
+                            order,
+                            P::new(angle.cos(), angle.sin()),
+                            opt.travel_route,
+                            |a, b| {
+                                zone.as_ref()
+                                    .is_some_and(|z| z.route(a, b, opt.travel_route).is_some())
+                            },
+                            &mut replay_pieces,
+                        );
+                    }
+                    let ends = |(i, turned): (usize, bool)| {
+                        let p = if turned {
+                            group[i].alt.as_ref().unwrap()
+                        } else {
+                            &group[i].pts
+                        };
+                        (p[0], *p.last().unwrap())
+                    };
+                    let mut replay = |trial: &[(usize, bool)]| replay_pieces(&group, trial);
+                    if graph_reconnect {
+                        order = section_graph::reconnect_cuts(order, ends, &mut replay);
+                    }
+                    if exit_cost.is_some() || search_entry {
+                        let mut exit = |p| exit_cost.as_mut().map_or((0, 0.0), |cost| cost(p));
+                        order = section_graph::choose_endpoints(
+                            order,
+                            before,
+                            ends,
+                            &mut exit,
+                            &mut replay,
+                        );
+                    }
+                    if repair_breaks {
+                        order = section_graph::repair_breaks(order, None, ends, &mut replay);
+                        if opt.repair_fill_joins.contains(&si) && same_shape && before.is_some() {
+                            order = section_graph::repair_breaks(order, before, ends, replay);
+                        }
+                    }
+                    if opt.repair_fill_turns.contains(&si) && gi == last_group {
+                        let angle = shape.params.fill_angle().to_radians();
+                        order = section_graph::repair_at_row_turns(
+                            &mut group,
+                            order,
+                            P::new(angle.cos(), angle.sin()),
+                            opt.travel_route,
+                            &mut replay_pieces,
+                        );
+                        if opt.postman_python.is_none()
+                            && std::env::var_os("ZIGZAG_POSTMAN_REGION")
+                                .is_some_and(|id| id == shape.id.as_str())
+                        {
+                            order = postman_probe::solve(
+                                &group,
+                                order,
+                                area,
+                                sr.area.as_ref().unwrap(),
+                                travel.get().unwrap(),
+                                opt,
+                                None,
+                                &shape.id,
+                                &[],
+                                (before, next_entry),
+                                &mut replay_pieces,
+                            );
+                        }
+                    }
+                    if search_postman
+                        && gi == last_group
+                        && let Some(python) = &opt.postman_python
+                    {
+                        order = postman_probe::solve(
+                            &group,
+                            order,
+                            area,
+                            sr.area.as_ref().unwrap(),
+                            travel.get().unwrap(),
+                            opt,
+                            Some(python),
+                            &shape.id,
+                            &[],
+                            (before, next_entry),
+                            &mut replay_pieces,
+                        );
+                    }
+                }
                 let mut from: Vec<Option<Piece>> = group.drain(..).map(Some).collect();
                 for (i, turned) in order {
                     let Some(mut piece) = from[i].take() else {
@@ -4478,6 +5867,112 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                         }
                     }
                 }
+                // An edge-run underlay can begin at any of its vertices.
+                // A marginally farther vertex may be on covered
+                // ground even when the nearest stitch requires a cut.
+                if opt.region_entries
+                    && search_endpoints
+                    && !planned
+                    && !same_shape
+                    && !force_trim
+                    && !here_is_start
+                    && !block.runs.is_empty()
+                    && let Some(prev) = cursor
+                    && group.iter().any(|p| p.ring)
+                {
+                    let selected = &group[best];
+                    let start = if best_alt {
+                        selected.alt.as_ref().unwrap()[0]
+                    } else {
+                        selected.pts[best_at]
+                    };
+                    if connect(prev, start, false, false).0.is_none() {
+                        let mut entries: Vec<_> =
+                            group
+                                .iter()
+                                .enumerate()
+                                .filter(|(i, _)| Some(*i) != held)
+                                .flat_map(|(i, p)| {
+                                    let n = if p.ring {
+                                        p.pts.len().saturating_sub(1)
+                                    } else {
+                                        1
+                                    };
+                                    p.pts
+                                        .iter()
+                                        .take(n)
+                                        .enumerate()
+                                        .map(move |(at, &q)| (prev.dist(q), i, at, false, q))
+                                        .chain(p.alt.iter().take(1).map(move |alt| {
+                                            (prev.dist(alt[0]), i, 0, true, alt[0])
+                                        }))
+                                })
+                                .filter(|&(gap, _, _, _, _)| {
+                                    gap <= opt.travel_route.max(opt.max_jump_no_trim)
+                                })
+                                .collect();
+                        entries.sort_by(|a, b| a.0.total_cmp(&b.0));
+                        if let Some((_, i, at, turned, _)) =
+                            entries.into_iter().take(8).find(|&(_, _, _, _, q)| {
+                                q != start && connect(prev, q, false, false).0.is_some()
+                            })
+                        {
+                            (best, best_at, best_alt) = (i, at, turned);
+                        }
+                    }
+                }
+                if use_fill_graph
+                    && !planned
+                    && !here_is_start
+                    && !finishing
+                    && group.len() == 1
+                    && group[0].ring
+                    && gi < last_group
+                    && let Some((_, following)) = queue.front()
+                {
+                    let endpoints: Vec<P> = following
+                        .iter()
+                        .flat_map(|p| {
+                            p.pts
+                                .first()
+                                .copied()
+                                .into_iter()
+                                .chain(p.alt.as_ref().and_then(|a| a.first().copied()))
+                        })
+                        .collect();
+                    let distance = |p: P| {
+                        endpoints
+                            .iter()
+                            .map(|q| q.dist(p))
+                            .fold(f64::INFINITY, f64::min)
+                    };
+                    let ring = &group[0].pts[..group[0].pts.len() - 1];
+                    let mut candidates: Vec<_> = ring
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &p)| (i, p, p.dist(here) + distance(p)))
+                        .collect();
+                    candidates.sort_by(|a, b| a.2.total_cmp(&b.2));
+                    let mut best_score = (2, f64::INFINITY);
+                    for (i, p, length) in std::iter::once((
+                        best_at,
+                        ring[best_at],
+                        ring[best_at].dist(here) + distance(ring[best_at]),
+                    ))
+                    .chain(candidates.into_iter().take(8))
+                    {
+                        let entry_cut = !block.runs.is_empty()
+                            && connect(here, p, force_trim, same_shape).0.is_none();
+                        let exit_cut = !endpoints
+                            .iter()
+                            .any(|&q| connect(p, q, false, true).0.is_some());
+                        let score = (usize::from(entry_cut) + usize::from(exit_cut), length);
+                        if score < best_score {
+                            best_score = score;
+                            best_at = i;
+                        }
+                    }
+                }
                 let last_piece = group.len() == 1;
                 let piece = if planned {
                     group.remove(0)
@@ -4521,6 +6016,42 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                         best_alt = true;
                     }
                 }
+                if use_fill_graph
+                    && !planned
+                    && !from_start
+                    && last_piece
+                    && gi < last_group
+                    && ender.is_none()
+                    && let Some(alt) = piece.alt.as_ref()
+                    && let Some((_, following)) = queue.front()
+                {
+                    let starts: Vec<P> = following
+                        .iter()
+                        .flat_map(|p| {
+                            p.pts
+                                .first()
+                                .copied()
+                                .into_iter()
+                                .chain(p.alt.as_ref().and_then(|a| a.first().copied()))
+                        })
+                        .collect();
+                    let mut score = |points: &[P]| {
+                        let (a, b) = (points[0], *points.last().unwrap());
+                        let entry = !block.runs.is_empty()
+                            && connect(here, a, force_trim, same_shape).0.is_none();
+                        let mut nearby = starts.clone();
+                        nearby.sort_by(|a, c| a.dist(b).total_cmp(&c.dist(b)));
+                        let exit = !nearby
+                            .into_iter()
+                            .take(8)
+                            .any(|q| connect(b, q, false, true).0.is_some());
+                        (entry as usize + exit as usize, entry)
+                    };
+                    let (direct, reverse) = (score(&piece.pts), score(alt));
+                    if direct != reverse {
+                        best_alt = reverse < direct;
+                    }
+                }
                 // (The object the piece is of: of columns sewn as one
                 // satin, its column's.)
                 let si = piece
@@ -4551,6 +6082,7 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                 } else {
                     piece.pts
                 };
+                let original = route.as_ref().map(|_| pts.clone());
                 let left;
                 (satin_sewing, fill_sewing, left) = after(&pts, own_column, gi);
                 left_fill.set(left);
@@ -4562,6 +6094,11 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                 dedupe(&mut pts, opt.min_stitch);
                 if !sewable(&pts, opt.min_stitch) {
                     continue;
+                }
+                if let Some(route) = &mut route {
+                    route.entry.get_or_insert(pts[0]);
+                    route.exit = pts.last().copied();
+                    route.groups.last_mut().unwrap().1.push(original.unwrap());
                 }
                 // Begin at the start point: a few stitches from it to the
                 // first row, hidden under the fill (a satin or run just
@@ -4594,8 +6131,22 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                 let start = pts[0];
                 let mut trim_before = false;
                 let (travel_block, travel_run) = (block_index, block.runs.len().saturating_sub(1));
-                if let (Some(prev), Some(run)) = (cursor, block.runs.last_mut()) {
+                if let (Some(prev), Some((run, earlier))) = (cursor, block.runs.split_last_mut()) {
                     let (mut across, mut bridged) = connect(prev, start, force_trim, same_shape);
+                    let mut trace = None;
+                    if !same_shape
+                        && !force_trim
+                        && let Some((target, found)) = selected_entry_travel.take()
+                        && target == start
+                    {
+                        how.set(found.how);
+                        across = Some(found.path);
+                        bridged = false;
+                        if !found.back.is_empty() {
+                            design.network_retraces += 1;
+                            trace = Some((found.back, found.length));
+                        }
+                    }
                     // The way drawn for it by hand, from the object before:
                     // sewn as drawn, whatever the planner would have done
                     // (but a cut that's asked for is made).
@@ -4611,6 +6162,44 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                         across = Some(way);
                         bridged = false;
                         how.set(TravelHow::Routed);
+                    }
+                    if across.is_none()
+                        && (!same_shape || opt.retrace_internal.contains(&si))
+                        && !force_trim
+                        && opt.retrace_limit > 0.0
+                        && shape.params.via.is_none()
+                    {
+                        let current = run.pts.get(retrace_floor..).unwrap_or_default();
+                        let mut onward = |anchor| {
+                            let (path, _) = connect(anchor, start, false, same_shape);
+                            let kind = how.get();
+                            (kind != TravelHow::Open && kind != TravelHow::Blend)
+                                .then_some((path?, kind))
+                        };
+                        let found =
+                            retrace_connection(current, start, opt.retrace_limit, &mut onward)
+                                .map(|route| (route, false))
+                                .or_else(|| {
+                                    if opt.retrace_network || same_shape {
+                                        sewn_graph::connect(
+                                            earlier,
+                                            current,
+                                            start,
+                                            opt.retrace_limit,
+                                            opt.min_stitch,
+                                            onward,
+                                        )
+                                        .map(|route| (route, true))
+                                    } else {
+                                        None
+                                    }
+                                });
+                        if let Some((found, network)) = found {
+                            design.network_retraces += usize::from(network);
+                            how.set(found.how);
+                            across = Some(found.path);
+                            trace = Some((found.back, found.length));
+                        }
                     }
                     if bridged {
                         design.bridges.push((prev, start));
@@ -4628,6 +6217,69 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                         across = Some(way);
                         how.set(TravelHow::Under);
                     }
+                    // Tier-3b Inset Edge-Walk inside concave fills: ONLY runs
+                    // when explicitly requested for stubborn internal breaks
+                    // that all Tier 1–3a passes could not resolve.
+                    if across.is_none()
+                        && is_tatami
+                        && same_shape
+                        && !force_trim
+                        && !from_start
+                        && opt.retrace_limit > 0.0
+                        && opt.fill_edge_walk_internal.contains(&si)
+                        && let Some((rings, rule)) = &sr.area
+                        && let Some(rails) = edge_rails
+                            .get_or_init(|| {
+                                edge_walk::EdgeRails::from_area_with_feather(
+                                    rings,
+                                    *rule,
+                                    shape.params.fill_feather() * 10.0,
+                                )
+                            })
+                            .as_ref()
+                        && let Some(mut way) =
+                            rails.route(prev, start, opt.retrace_limit, opt.max_jump_no_trim)
+                    {
+                        way.pop();
+                        if !way.is_empty() {
+                            across = Some(way);
+                            how.set(TravelHow::Retrace);
+                        }
+                    }
+                    // Same-shape branching satin: if we finished branch B→A and
+                    // need to reach branch C without trimming, walk a single
+                    // running stitch cleanly back along the already-sewn satin's
+                    // centerline (A→B→C) in the same thread color.
+                    if across.is_none()
+                        && is_satin
+                        && same_shape
+                        && !force_trim
+                        && !from_start
+                        && opt.retrace_limit > 0.0
+                        && !satin_sewn.borrow().is_empty()
+                    {
+                        let sewn_cols = satin_sewn.borrow();
+                        let corridors = satin_corridor::Corridor::for_columns(shape, &sewn_cols);
+                        if let Some(way) = corridors
+                            .iter()
+                            .filter_map(|line| {
+                                line.route_spine(
+                                    None,
+                                    prev,
+                                    start,
+                                    opt.retrace_limit,
+                                    opt.max_jump_no_trim,
+                                )
+                            })
+                            .min_by(|a, b| {
+                                (prev.dist(a[0]) + crate::geom::polyline_length(a))
+                                    .total_cmp(&(prev.dist(b[0]) + crate::geom::polyline_length(b)))
+                            })
+                        {
+                            across = Some(way);
+                            how.set(TravelHow::Retrace);
+                        }
+                    }
                     if let Some(across) = across {
                         // No stitch shorter than the shortest allowed where
                         // the two meet: the way across gives up its last
@@ -4640,8 +6292,15 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                         {
                             spans.push((joined, si));
                         }
+                        let travel_start = if let Some((back, length)) = trace {
+                            design.retraced_mm += length / 10.0;
+                            extend_run(&mut run.pts, back, opt.min_stitch);
+                            run.pts.len()
+                        } else {
+                            joined
+                        };
                         extend_run(&mut run.pts, across, opt.min_stitch);
-                        while run.pts.len() > joined
+                        while run.pts.len() > travel_start
                             && run
                                 .pts
                                 .last()
@@ -4649,17 +6308,22 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                         {
                             run.pts.pop();
                         }
-                        if prev.dist(start) > opt.max_jump_no_trim {
+                        if run.pts[travel_start.saturating_sub(1)].dist(start)
+                            > opt.max_jump_no_trim
+                        {
                             design.travels.push(Travel {
                                 how: how.get(),
                                 shape: si,
                                 block: travel_block,
                                 run: travel_run,
-                                from: joined.saturating_sub(1),
+                                from: travel_start.saturating_sub(1),
                                 to: run.pts.len(),
                             });
                         }
                         design.per_shape[si] += extend_run(&mut run.pts, pts, opt.min_stitch);
+                        if travel_start > joined {
+                            retrace_floor = travel_start.saturating_sub(1);
+                        }
                         cursor = run.pts.last().copied();
                         force_trim = false;
                         same_shape = true;
@@ -4676,10 +6340,17 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                             opt.max_jump_no_trim / 10.0,
                             if force_trim { ", asked for" } else { "" },
                         );
+                        if same_shape && opt.retrace_internal.contains(&si) {
+                            eprintln!(
+                                "remaining internal cut on {} in stitch group {gi}/{last_group}",
+                                shape.id
+                            );
+                        }
                     }
                 }
                 force_trim = false;
                 same_shape = true;
+                retrace_floor = 0;
                 cursor = pts.last().copied();
                 design.per_shape[si] += pts.len();
                 block.runs.push(Run { pts, trim_before });
@@ -4691,6 +6362,9 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
         force_trim = shape.params.trim == Some(true);
         stop_next = shape.params.stop == Some(true);
         same_shape = false;
+        if let Some(route) = route.filter(|route| route.entry.is_some()) {
+            design.fill_routes[si] = Some(std::sync::Arc::new(route));
+        }
     }
     // Forget shapes no longer there (or no longer like that).
     cache.runs.retain(|k, _| used.contains(k));
@@ -4702,6 +6376,103 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
     design.stitch_shapes.retain(|_| *k.next().unwrap());
     design.blocks.retain(|b| !b.runs.is_empty());
     design
+}
+
+#[derive(Clone, Copy)]
+enum FillEntryChange {
+    Rotate(usize),
+    ReversePrefix(usize),
+}
+
+impl FillEntryChange {
+    fn candidates(group: &[Piece]) -> Vec<Self> {
+        let mut options = Vec::new();
+        let Some(first) = group.first() else {
+            return options;
+        };
+        if first.pts.len() > 2 && first.pts.first() == first.pts.last() {
+            options.extend((1..first.pts.len() - 1).map(Self::Rotate));
+        }
+        // Keep the group's last piece where possible so the next group,
+        // or the next region, keeps its existing connection.
+        options.extend((1..=group.len().saturating_sub(1).max(1)).map(Self::ReversePrefix));
+        options
+    }
+
+    fn point(self, group: &[Piece]) -> P {
+        match self {
+            Self::Rotate(i) => group[0].pts[i],
+            Self::ReversePrefix(n) => *group[n - 1].pts.last().unwrap(),
+        }
+    }
+
+    fn apply(self, group: &mut [Piece]) {
+        match self {
+            Self::Rotate(i) => group[0].pts = rotate_ring(&group[0].pts, i),
+            Self::ReversePrefix(n) => {
+                group[..n].reverse();
+                for piece in &mut group[..n] {
+                    piece.pts.reverse();
+                }
+            }
+        }
+    }
+}
+
+struct RetracedConnection {
+    back: Vec<P>,
+    path: Polyline,
+    how: TravelHow,
+    length: f64,
+}
+
+/// Retrace only existing needle segments. Try joining from the best of
+/// their earlier needle positions, using the ordinary coverage checks for
+/// the part of the connection that has not already been sewn.
+fn retrace_connection(
+    sewn: &[P],
+    target: P,
+    limit: f64,
+    mut connect: impl FnMut(P) -> Option<(Polyline, TravelHow)>,
+) -> Option<RetracedConnection> {
+    let mut anchors = Vec::new();
+    let mut walked = 0.0;
+    for (i, pair) in sewn.windows(2).enumerate().rev() {
+        walked += pair[0].dist(pair[1]);
+        if walked >= limit {
+            break;
+        }
+        let estimate = walked + pair[0].dist(target);
+        if estimate <= limit {
+            anchors.push((estimate, i, walked));
+        }
+    }
+    anchors.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut best = None;
+    let mut best_length = limit;
+    for (lower_bound, i, length) in anchors.into_iter().take(24) {
+        if lower_bound > best_length {
+            break;
+        }
+        let Some((path, how)) = connect(sewn[i]) else {
+            continue;
+        };
+        let mut complete = vec![sewn[i]];
+        complete.extend(path.iter().copied());
+        complete.push(target);
+        let total = length + crate::geom::polyline_length(&complete);
+        if total <= best_length {
+            best_length = total;
+            let back = sewn[i..sewn.len() - 1].iter().rev().copied().collect();
+            best = Some(RetracedConnection {
+                back,
+                path,
+                how,
+                length,
+            });
+        }
+    }
+    best
 }
 
 /// A run's stitches as the straight lines they lie along: a fill's rows
@@ -5898,6 +7669,37 @@ fn through(columns: Vec<Rails>, touching: &[P]) -> Vec<Rails> {
     best.map_or(columns, |b| b.1)
 }
 
+fn nearest_section_order(pieces: &[Piece], from: Option<P>) -> Vec<(usize, bool)> {
+    let mut remaining: Vec<_> = (0..pieces.len()).collect();
+    let mut result = Vec::with_capacity(pieces.len());
+    let mut here = from.unwrap_or(pieces[0].pts[0]);
+    while !remaining.is_empty() {
+        let (at, turned, _) = remaining
+            .iter()
+            .enumerate()
+            .flat_map(|(at, &i)| {
+                let p = &pieces[i];
+                [
+                    (at, false, here.dist(p.pts[0])),
+                    (at, true, here.dist(p.alt.as_ref().unwrap()[0])),
+                ]
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .unwrap();
+        let i = remaining.swap_remove(at);
+        let p = &pieces[i];
+        here = *p
+            .alt
+            .as_ref()
+            .filter(|_| turned)
+            .unwrap_or(&p.pts)
+            .last()
+            .unwrap();
+        result.push((i, turned));
+    }
+    result
+}
+
 /// The order to sew a fill's sections in, and which way each (true: from
 /// its other end), when that keeps the thread's way between them off
 /// rows already sewn: under rows still to come instead, where it's
@@ -5913,9 +7715,18 @@ fn section_order(
     area: &(Vec<Polyline>, FillRule),
     ring: &[Polyline],
     opt: &PlanOptions,
+    graph_trial: bool,
+    face_stitching: bool,
 ) -> Option<Vec<(usize, bool)>> {
     let n = pieces.len();
-    if !(2..=6).contains(&n)
+    let limit = if graph_trial { 600 } else { 6 };
+    if graph_trial && trim_report() {
+        eprintln!(
+            "fill section graph: {n} {} sections",
+            if face_stitching { "face" } else { "underlay" }
+        );
+    }
+    if !(2..=limit).contains(&n)
         || pieces
             .iter()
             .any(|p| p.ring || p.alt.is_none() || p.pts.len() < 2)
@@ -5938,6 +7749,15 @@ fn section_order(
     // it's always been done) or straight across. (None at all: the
     // thread is cut.) A short hop crosses nothing that matters.
     type Way = (f64, Vec<usize>, bool);
+    let graph_zone = if graph_trial {
+        let mut bounds = Bounds::empty();
+        for &p in area.0.iter().flatten() {
+            bounds.add(p);
+        }
+        crate::route::Zone::new(&[(&area.0, area.1)], bounds)
+    } else {
+        None
+    };
     let ways = |a: P, b: P| -> Vec<Way> {
         let gap = a.dist(b);
         if gap <= opt.max_jump_no_trim {
@@ -5948,11 +7768,21 @@ fn section_order(
             let len = crate::geom::polyline_length(&path);
             out.push((
                 len,
-                rows.iter().map(|r| crossings(&path, r)).collect(),
+                rows.iter()
+                    .map(|r| {
+                        if face_stitching {
+                            crossings(&path, r)
+                        } else {
+                            0
+                        }
+                    })
+                    .collect(),
                 edge,
             ));
         };
-        if gap <= opt.travel_inside && crate::geom::segment_inside(&area.0, area.1, a, b, 2.0) {
+        let straight =
+            gap <= opt.travel_inside && crate::geom::segment_inside(&area.0, area.1, a, b, 2.0);
+        if straight {
             add(vec![a, b], false);
         }
         if opt.travel_route > 0.0
@@ -5960,6 +7790,17 @@ fn section_order(
         {
             path.insert(0, a);
             add(path, true);
+        }
+        // An internal route may exist even when the ends cannot use the
+        // same inset outline. The active planner still validates the route.
+        if !straight
+            && gap <= opt.travel_route
+            && let Some(mut path) = graph_zone
+                .as_ref()
+                .and_then(|zone| zone.route(a, b, opt.travel_route))
+        {
+            path.insert(0, a);
+            add(path, false);
         }
         out
     };
@@ -5969,6 +7810,67 @@ fn section_order(
     let plus = |a: Cost, b: Cost| (a.0 + b.0, a.1 + b.1, a.2 + b.2);
     let less =
         |a: &Cost, b: &Cost| (a.0, a.1) < (b.0, b.1) || ((a.0, a.1) == (b.0, b.1) && a.2 < b.2);
+    if graph_trial && n > 6 {
+        let first = |t: usize| {
+            (
+                0,
+                0,
+                from.map_or(0.0, |f| f.dist(ends(t / 2, t % 2 == 1).0)),
+            )
+        };
+        let start: Vec<_> = (0..2 * n).map(|t| ends(t / 2, t % 2 == 1).0).collect();
+        let cached = std::cell::RefCell::new(HashMap::<(usize, usize), Vec<Way>>::new());
+        let step = |sewn: &[bool], s: usize, t: usize| -> Cost {
+            cached
+                .borrow_mut()
+                .entry((s, t))
+                .or_insert_with(|| ways(start[s ^ 1], start[t]))
+                .iter()
+                .filter_map(|(len, over, edge)| {
+                    let visible = over
+                        .iter()
+                        .zip(sewn)
+                        .filter(|(_, sewn)| **sewn)
+                        .map(|(rows, _)| rows)
+                        .sum();
+                    if visible <= FEW_ROWS {
+                        Some((0, 0, *len))
+                    } else if opt.over_sewn && *edge {
+                        Some((0, visible, *len))
+                    } else {
+                        None
+                    }
+                })
+                .reduce(|a, b| if less(&b, &a) { b } else { a })
+                .unwrap_or((1, 0, 0.0))
+        };
+        let mut sewn = vec![false; n];
+        let mut usual = (0, 0, 0.0);
+        let mut previous = None;
+        for _ in 0..n {
+            let here = previous.map_or(from.unwrap_or(start[0]), |s: usize| start[s ^ 1]);
+            let t = (0..2 * n)
+                .filter(|t| !sewn[t / 2])
+                .min_by(|&a, &b| here.dist(start[a]).total_cmp(&here.dist(start[b])))
+                .expect("there is an unsewn section");
+            usual = plus(
+                usual,
+                previous.map_or_else(|| first(t), |s| step(&sewn, s, t)),
+            );
+            sewn[t / 2] = true;
+            previous = Some(t);
+        }
+        let trial = section_graph::open_trail_order(&start, &first, &step);
+        if trim_report() {
+            eprintln!(
+                "fill section graph: nearest estimated {usual:?}, graph estimated {:?}",
+                trial.as_ref().map(|(cost, _)| cost)
+            );
+        }
+        return trial
+            .filter(|(cost, _)| (cost.0, cost.1) < (usual.0, usual.1))
+            .map(|(_, order)| order);
+    }
     let mut between: Vec<Vec<Way>> = Vec::with_capacity(4 * n * n);
     for s in 0..2 * n {
         for t in 0..2 * n {
@@ -6385,6 +8287,24 @@ impl Design {
             .filter(|r| r.trim_before)
             .count()
     }
+
+    /// Trim arrivals whose preceding stitch belongs to the same object.
+    pub fn internal_trim_counts(&self) -> Vec<usize> {
+        let mut counts = vec![0; self.per_shape.len()];
+        for (block, spans) in self.blocks.iter().zip(&self.stitch_shapes) {
+            for (run, pair) in block.runs.iter().skip(1).zip(spans.windows(2)) {
+                if run.trim_before
+                    && let (Some(&(_, after)), Some(&(_, before))) =
+                        (pair[0].last(), pair[1].first())
+                    && after == before
+                    && let Some(count) = counts.get_mut(after)
+                {
+                    *count += 1;
+                }
+            }
+        }
+        counts
+    }
 }
 
 #[cfg(test)]
@@ -6393,6 +8313,37 @@ mod tests {
     use super::*;
     use crate::params::Params;
     use crate::svg::Part;
+
+    #[test]
+    fn indexed_object_gap_matches_an_exhaustive_edge_search() {
+        let contour = |offset: P, reverse: bool| Geometry::Stroke {
+            lines: vec![(
+                (0..129)
+                    .map(|i| {
+                        let x = if reverse { 128 - i } else { i } as f64;
+                        P::new(x, 8.0 * (x * 0.2).sin()) + offset
+                    })
+                    .collect(),
+                false,
+            )],
+            width: 2.0,
+        };
+        let a = contour(P::default(), false);
+        let ae = ObjectEdges::new(&a);
+        for offset in [P::new(1.0, 5.0), P::new(80.0, 20.0), P::new(0.0, 1.0)] {
+            let b = contour(offset, true);
+            let be = ObjectEdges::new(&b);
+            let expected = ae
+                .edges
+                .iter()
+                .flat_map(|a| be.edges.iter().map(|b| segment_gap(a.segment, b.segment)))
+                .fold(f64::INFINITY, f64::min);
+            assert_eq!(
+                indexed_object_gap(&a, &ae, &b, &be),
+                (expected - ae.reach - be.reach).max(0.0)
+            );
+        }
+    }
 
     fn shape(geometry: Geometry, kind: Kind, color: [u8; 3]) -> Shape {
         Shape {
@@ -6435,6 +8386,127 @@ mod tests {
             rings: vec![r],
             rule: FillRule::NonZero,
         }
+    }
+
+    #[test]
+    fn recording_and_reusing_a_fill_preserves_its_stitches() {
+        let mut a = shape(fill(sq(0.0, 0.0, 120.0)), Kind::Fill, [30, 60, 20]);
+        a.params.underlay = Some(true);
+        let b = shape(fill(sq(118.0, 56.0, 60.0)), Kind::Fill, a.color);
+        let shapes = [a, b];
+        let mut opt = PlanOptions {
+            postman_python: Some("not-run-when-no-fills-are-selected".into()),
+            ..Default::default()
+        };
+        let base = plan("fill routes", &shapes, &opt);
+        assert!(base.fill_routes.iter().all(Option::is_some));
+        opt.fixed_fill_routes.clone_from(&base.fill_routes);
+        assert!(same_stitches(&base, &plan("fill routes", &shapes, &opt)));
+    }
+
+    #[test]
+    fn retracing_preserves_the_sewn_path_and_obeys_the_connection_length() {
+        let a = P::new(0.0, 0.0);
+        let b = P::new(0.0, 10.0);
+        let c = P::new(10.0, 10.0);
+        let d = P::new(10.0, 0.0);
+        let target = P::new(-2.0, 0.0);
+        let connect = |p| (p == a).then(|| (Vec::new(), TravelHow::Across));
+        assert!(retrace_connection(&[a, b, c, d], target, 31.0, connect).is_none());
+        let route = retrace_connection(&[a, b, c, d], target, 32.0, connect).unwrap();
+        assert_eq!(route.back, [c, b, a]);
+        assert_eq!(route.length, 30.0);
+    }
+
+    #[test]
+    fn an_internal_cut_can_be_replaced_by_a_pass_over_the_sewn_fill() {
+        let color = [30, 60, 20];
+        let shape = shape(fill(sq(-10.0, -10.0, 120.0)), Kind::Fill, color);
+        let entry = P::new(0.0, 0.0);
+        let middle = P::new(40.0, 0.0);
+        let end_of_first = P::new(80.0, 0.0);
+        let exit = P::new(20.0, 40.0);
+        let recorded = FillRoute {
+            geometry: geometry_key(&shape.geometry),
+            groups: vec![(
+                0,
+                vec![
+                    vec![entry, middle, end_of_first],
+                    vec![entry, P::new(0.0, 40.0), exit],
+                ],
+            )],
+            entry: Some(entry),
+            exit: Some(exit),
+        };
+        let mut opt = PlanOptions {
+            remove_overlaps: false,
+            record_fill_routes: true,
+            travel_route: 30.0,
+            travel_inside: 30.0,
+            retrace_limit: 100.0,
+            fixed_fill_routes: vec![Some(std::sync::Arc::new(recorded))],
+            ..Default::default()
+        };
+        let base = plan("same fill", std::slice::from_ref(&shape), &opt);
+        assert_eq!(base.internal_trim_counts(), [1]);
+        opt.retrace_internal = vec![0];
+        let result = plan("same fill", &[shape], &opt);
+        assert_eq!(result.internal_trim_counts(), [0]);
+        assert!(result.retraced_mm > 0.0);
+        assert_eq!(
+            result.fill_routes[0].as_ref().unwrap().groups,
+            base.fill_routes[0].as_ref().unwrap().groups
+        );
+    }
+
+    #[test]
+    fn an_alternate_entry_can_join_a_fill_without_regenerating_its_rows() {
+        let color = [30, 60, 20];
+        let fill = shape(fill(sq(0.0, 0.0, 240.0)), Kind::Fill, color);
+        let mut opt = PlanOptions {
+            record_fill_routes: true,
+            remove_overlaps: false,
+            travel_route: 30.0,
+            travel_inside: 30.0,
+            retrace_limit: 1000.0,
+            ..Default::default()
+        };
+        let d = plan("fill", std::slice::from_ref(&fill), &opt);
+        let original = d.fill_routes[0].as_ref().unwrap();
+        assert_eq!(original.groups[0].1.len(), 1);
+        let entry = original.entry.unwrap();
+        let stroke = |offsets: &[P]| {
+            shape(
+                Geometry::Stroke {
+                    lines: vec![(offsets.iter().map(|&p| entry + p).collect(), false)],
+                    width: 3.0,
+                },
+                Kind::Manual,
+                color,
+            )
+        };
+        let mut first = stroke(&[P::new(0.0, 0.0), P::new(0.0, -55.0), P::new(0.0, -95.0)]);
+        first.params.trim = Some(true);
+        let second = stroke(&[
+            P::new(-90.0, -55.0),
+            P::new(0.0, -55.0),
+            P::new(90.0, -55.0),
+        ]);
+        let mut wrong = (**original).clone();
+        wrong.groups[0].1[0].reverse();
+        opt.short_travel = false;
+        opt.fixed_fill_routes = vec![None, None, Some(std::sync::Arc::new(wrong))];
+        let shapes = [first, second, fill];
+        assert_eq!(plan("fixed entry", &shapes, &opt).trim_count(), 2);
+        opt.retrace_entries = vec![2];
+        let solved = plan("alternate entry", &shapes, &opt);
+        assert_eq!(solved.reconnected_entries, 1);
+        assert_eq!(solved.network_retraces, 1);
+        assert_eq!(solved.trim_count(), 1);
+        assert_eq!(
+            solved.fill_routes[2].as_ref().unwrap().groups,
+            original.groups
+        );
     }
 
     fn same_stitches(a: &Design, b: &Design) -> bool {
@@ -6812,7 +8884,13 @@ mod tests {
         // Rows along the motif's lines: said, and nothing breaks.
         s.params.angle = Some(90.0);
         let d = plan("t", &[s], &PlanOptions::default());
-        assert!(d.notes.iter().any(|(_, n)| n.contains("along the fill's rows")), "{:?}", d.notes);
+        assert!(
+            d.notes
+                .iter()
+                .any(|(_, n)| n.contains("along the fill's rows")),
+            "{:?}",
+            d.notes
+        );
     }
 
     #[test]
@@ -6822,7 +8900,10 @@ mod tests {
         let d = plan("t", &[s], &PlanOptions::default());
         let pts = all_points(&d);
         assert!(pts.len() > 100, "{}", pts.len());
-        assert!(pts.iter().all(|p| p.x >= -0.5 && p.x <= 300.5 && p.y >= -0.5 && p.y <= 300.5));
+        assert!(
+            pts.iter()
+                .all(|p| p.x >= -0.5 && p.x <= 300.5 && p.y >= -0.5 && p.y <= 300.5)
+        );
         let t = plan(
             "t",
             &[shape(fill(sq(0.0, 0.0, 300.0)), Kind::Fill, [0, 0, 0])],

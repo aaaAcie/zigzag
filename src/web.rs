@@ -7,10 +7,83 @@ use crate::geom::{FillRule, P, translation};
 use crate::machine::profile::{builtin, same_hoop};
 use crate::params::{FABRICS, Fabric, Kind, MIN_LEN, MIN_SPACING};
 use crate::svg::{Geometry, Part, shapes_bounds};
+use crate::trace::{CleanupLevel, TraceMode, TraceOptions, trace_bytes};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::fmt::Write;
 use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+pub fn trace_image(bytes: &[u8], options_json: &str) -> Result<String, JsError> {
+    trace_image_inner(bytes, options_json).map_err(|error| JsError::new(&format!("{error:#}")))
+}
+
+fn trace_image_inner(bytes: &[u8], options_json: &str) -> Result<String> {
+    let raw: Value = if options_json.trim().is_empty() {
+        json!({})
+    } else {
+        serde_json::from_str(options_json).context("矢量化参数格式无效")?
+    };
+    let mut opts = TraceOptions::default();
+    if let Some(m) = raw.get("mode").and_then(Value::as_str) {
+        opts.mode = match m {
+            "layered" => TraceMode::Layered,
+            "streamline" => TraceMode::Streamline,
+            "contour" => TraceMode::Contour,
+            "directional" => TraceMode::Directional,
+            "regions" => TraceMode::Regions,
+            "preview" => TraceMode::Preview,
+            _ => TraceMode::Layered,
+        };
+    } else {
+        opts.mode = TraceMode::Layered;
+    }
+    if let Some(n) = raw.get("colors").and_then(Value::as_u64) {
+        opts.colors = (n as u32).min(10);
+    }
+    if let Some(w) = raw.get("widthMm").and_then(Value::as_f64)
+        && w.is_finite()
+        && w >= 5.0
+    {
+        opts.width_mm = w.clamp(5.0, 400.0);
+    }
+    if let Some(d) = raw.get("detail").and_then(Value::as_f64)
+        && d.is_finite()
+    {
+        opts.detail = d.clamp(0.0, 100.0);
+    }
+    if let Some(s) = raw.get("speckleMm").and_then(Value::as_f64)
+        && s.is_finite()
+    {
+        opts.speckle_mm = s.clamp(0.0, 10.0);
+    }
+    if let Some(c) = raw.get("cleanup").and_then(Value::as_str)
+        && let Some(lvl) = CleanupLevel::from_str_loose(c)
+    {
+        opts.cleanup = lvl;
+    }
+    if let Some(b) = raw.get("removeBackground").and_then(Value::as_bool) {
+        opts.remove_background = b;
+    }
+    if let Some(b) = raw.get("lines").and_then(Value::as_bool) {
+        opts.lines = b;
+    }
+    if let Some(lw) = raw.get("lineWidthMm").and_then(Value::as_f64)
+        && lw.is_finite()
+    {
+        opts.line_width_mm = lw.clamp(0.3, 5.0);
+    }
+
+    let traced = trace_bytes(bytes, &opts)?;
+    Ok(json!({
+        "svg": traced.svg,
+        "colors": traced.colors,
+        "shapes": traced.shapes,
+        "lines": traced.lines,
+        "method": traced.method,
+    })
+    .to_string())
+}
 
 #[wasm_bindgen]
 pub fn editor_options() -> String {
@@ -115,6 +188,7 @@ impl WebDesign {
             "outsideHoop": !bounds.is_empty() && (bounds.min.x < -w * 5.0 || bounds.max.x > w * 5.0
                 || bounds.min.y < -h * 5.0 || bounds.max.y > h * 5.0),
             "stitches": self.design.stitch_count(),
+            "trims": self.design.trim_count(),
             "cloth": self.doc.settings.cloth,
             "fabric": self.doc.settings.fabric,
             "machine": self.doc.settings.machine,

@@ -295,6 +295,8 @@ pub struct Document {
     pub offset: P,
     pub shapes: Vec<Shape>,
     pub settings: Settings,
+    /// The image conversion mode recorded by the trace, when known.
+    pub trace_mode: Option<crate::trace::TraceMode>,
     /// Parts removed from elements that still have another part.
     removed_parts: HashSet<(String, Part)>,
     next_uid: usize,
@@ -412,6 +414,7 @@ impl Document {
             offset: P::default(),
             shapes: Vec::new(),
             settings,
+            trace_mode: None,
             removed_parts: HashSet::new(),
             next_uid: 0,
             next_group,
@@ -476,14 +479,32 @@ impl Document {
                     (!name.is_empty()).then(|| (id.to_string(), name.to_string()))
                 })
                 .collect();
-            (ids, prompts, group_names)
+            let trace_mode = doc
+                .root_element()
+                .attribute("data-zigzag-trace-mode")
+                .and_then(crate::trace::TraceMode::from_id);
+            (ids, prompts, group_names, trace_mode)
         };
         let (mut shapes, tree, found) =
             svg::load_with_tree_and(self.xml.as_bytes(), lettering_ids)?;
-        let (ids, prompts, group_names) = found.unwrap_or_default();
+        let (ids, prompts, group_names, trace_mode) = found.unwrap_or_default();
         self.lettering_ids = ids;
         self.prompts = prompts;
         self.group_names = group_names;
+        self.trace_mode = trace_mode.or_else(|| {
+            // Older traces named the base fill before they recorded the mode.
+            use crate::trace::TraceMode;
+            shapes.iter().find_map(|s| {
+                if s.id.starts_with("base_veil_fill_a=") {
+                    Some(TraceMode::Streamline)
+                } else {
+                    ["base_fill_a=", "base_left_fill_a=", "base_right_fill_a="]
+                        .iter()
+                        .any(|prefix| s.id.starts_with(prefix))
+                        .then_some(TraceMode::Layered)
+                }
+            })
+        });
         self.tree = Some(std::sync::Arc::new(tree));
         shapes.retain(|s| !self.removed_parts.contains(&(s.id.clone(), s.part)));
         for s in &mut shapes {

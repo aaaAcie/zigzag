@@ -168,7 +168,9 @@ pub fn exposed_travel(design: &Design) -> Vec<Exposed> {
         // (Or as drawn by hand: the person's own way for it.)
         if matches!(
             t.how,
-            crate::design::TravelHow::Blend | crate::design::TravelHow::Routed
+            crate::design::TravelHow::Blend
+                | crate::design::TravelHow::Routed
+                | crate::design::TravelHow::Retrace
         ) {
             continue;
         }

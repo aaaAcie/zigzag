@@ -39,6 +39,14 @@ pub struct FillParams {
     /// wherever a row crosses one of this motif's lines, tiled from
     /// `origin` (see [`crate::stitch::motif`]).
     pub pattern: Option<crate::stitch::motif::Motif>,
+    /// Optional Closest Join exit target (in original design coordinates).
+    /// When set, a monotone section whose closest point to `exit_target` lies
+    /// along an interior waist row splits into two halves so the fill meets
+    /// and finishes right at that waist point (Wilcom Closest Join).
+    pub exit_target: Option<P>,
+    /// Feathered / jagged edge depth in units (0 = crisp edge). Indents each
+    /// row's left/right ends organically for soft needle-painting color blends.
+    pub feather: f64,
 }
 
 struct Edge {
@@ -49,6 +57,7 @@ struct Edge {
     dir: i32,
 }
 
+#[derive(Clone)]
 struct Row {
     k: i64,
     y: f64,
@@ -300,17 +309,46 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
     // (a stitch that short would blur it), and pattern points that near
     // each other count once.
     let clear = (p.len * 0.3).max(p.min_stitch);
-    let needles = |r: &Row, off: f64| -> Vec<f64> {
-        let m0 = ((r.xa + min_end - off) / p.len).ceil() as i64;
-        let m1 = ((r.xb - min_end - off) / p.len).floor() as i64;
+    let row_ends = |r: &Row| -> (f64, f64) {
+        if p.feather <= 0.0 {
+            return (r.xa, r.xb);
+        }
+        let w = r.xb - r.xa;
+        // Narrow patches (< 3.5 mm) stay sleek with zero feathering so thin
+        // variegated stripes never turn into jagged zipper worms; ramp smoothly
+        // up to full feather depth by 6.5 mm wide.
+        let scale = ((w - 35.0) / 30.0).clamp(0.0, 1.0);
+        let max_f = (p.feather * scale).min(w * 0.22).max(0.0);
+        if max_f <= 1.0 {
+            return (r.xa, r.xb);
+        }
+        let jitter = |k: i64, salt: u64| -> f64 {
+            let mut x = (k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ salt;
+            x ^= x >> 30;
+            x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            x ^= x >> 27;
+            x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+            x ^= x >> 31;
+            let u = (x & 0xFFFF) as f64 / 65535.0;
+            // Gentle alternating long-short rhythm without jagged gaps.
+            let alt = if k.rem_euclid(2) == 0 { 0.20 } else { 0.80 };
+            (0.55 * u + 0.45 * alt).clamp(0.0, 1.0)
+        };
+        let la = max_f * jitter(r.k, 0xA5A5_1234_5678_9ABC);
+        let lb = max_f * jitter(r.k, 0x5A5A_FEDC_BA98_7654);
+        (r.xa + la, r.xb - lb)
+    };
+    let needles = |r: &Row, xa: f64, xb: f64, off: f64| -> Vec<f64> {
+        let m0 = ((xa + min_end - off) / p.len).ceil() as i64;
+        let m1 = ((xb - min_end - off) / p.len).floor() as i64;
         let regular = (m0..=m1).map(|m| off + m as f64 * p.len);
         let Some(xs) = crossings.get(&r.k) else {
             return regular.collect();
         };
         let mut pat: Vec<f64> = Vec::new();
         for &x in xs {
-            if x >= r.xa + min_end
-                && x <= r.xb - min_end
+            if x >= xa + min_end
+                && x <= xb - min_end
                 && pat.last().is_none_or(|&l| x - l >= p.min_stitch.max(1.0))
             {
                 pat.push(x);
@@ -323,18 +361,19 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
         all.sort_unstable_by(f64::total_cmp);
         all
     };
-    sections
-        .into_iter()
-        .map(|rows| {
-            let mut pts: Polyline = Vec::with_capacity(rows.len() * 4);
-            // The order the rows are sewn in: as they come, or in `skip`
-            // passes of every `skip`th row, there and back.
-            let skip = if p.min_stitch > p.spacing && p.spacing > 0.0 {
-                (p.min_stitch / p.spacing).ceil() as usize
-            } else {
-                1
-            };
-            let mut order: Vec<usize> = Vec::with_capacity(rows.len());
+    let stitch_rows = |rows: &[Row], rev: bool, end_near: Option<P>| -> Polyline {
+        let mut pts: Polyline = Vec::with_capacity(rows.len() * 4);
+        // The order the rows are sewn in: as they come, or in `skip`
+        // passes of every `skip`th row, there and back.
+        let skip = if p.min_stitch > p.spacing && p.spacing > 0.0 {
+            (p.min_stitch / p.spacing).ceil() as usize
+        } else {
+            1
+        };
+        let mut order: Vec<usize> = Vec::with_capacity(rows.len());
+        if rev && skip == 1 {
+            order.extend((0..rows.len()).rev());
+        } else {
             for pass in 0..skip.min(rows.len()) {
                 let at = order.len();
                 order.extend((pass..rows.len()).step_by(skip));
@@ -352,103 +391,219 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
                     }
                 }
             }
-            // (The row sewn last: its place among the section's rows.)
-            let mut last_row: Option<usize> = None;
-            for (ri, &k) in order.iter().enumerate() {
-                let r = &rows[k];
-                let forward = ri % 2 == 0;
-                let off = (r.k.rem_euclid(stagger)) as f64 * p.len / stagger as f64;
-                let (xs, xe) = if forward { (r.xa, r.xb) } else { (r.xb, r.xa) };
-                let start = P::new(xs, r.y);
-                match pts.last().copied() {
-                    // The last row ended too near for a stitch between
-                    // (a pass of one row, or rows that meet at a shape's
-                    // tip): one needle point turns the corner, whichever
-                    // of the two reaches further out, so neither row stops
-                    // short of the outline.
-                    Some(prev) if prev.dist(start) < p.min_stitch => {
-                        let further = if forward {
-                            start.x < prev.x
-                        } else {
-                            start.x > prev.x
-                        };
-                        if further {
-                            *pts.last_mut().unwrap() = start;
-                        }
+            if rev {
+                order.reverse();
+            }
+        }
+        let flip_parity = if let Some(t_rot) = end_near
+            && let Some(&last_k) = order.last()
+        {
+            let last_r = &rows[last_k];
+            let want_fwd =
+                P::new(last_r.xb, last_r.y).dist(t_rot) <= P::new(last_r.xa, last_r.y).dist(t_rot);
+            ((order.len() - 1) % 2 == 0) != want_fwd
+        } else {
+            false
+        };
+        // (The row sewn last: its place among the section's rows.)
+        let mut last_row: Option<usize> = None;
+        for (ri, &k) in order.iter().enumerate() {
+            let r = &rows[k];
+            let (rxa, rxb) = row_ends(r);
+            let forward = (ri % 2 == 0) ^ flip_parity;
+            let off = (r.k.rem_euclid(stagger)) as f64 * p.len / stagger as f64;
+            let (xs, xe) = if forward { (rxa, rxb) } else { (rxb, rxa) };
+            let start = P::new(xs, r.y);
+            match pts.last().copied() {
+                // The last row ended too near for a stitch between
+                // (a pass of one row, or rows that meet at a shape's
+                // tip): one needle point turns the corner, whichever
+                // of the two reaches further out, so neither row stops
+                // short of the outline.
+                Some(prev) if prev.dist(start) < p.min_stitch => {
+                    let further = if forward {
+                        start.x < prev.x
+                    } else {
+                        start.x > prev.x
+                    };
+                    if further {
+                        *pts.last_mut().unwrap() = start;
                     }
-                    Some(_) => {
-                        // Travel from the previous row's end along the
-                        // outline. To a row some way off (where a pass
-                        // over the rows ends and the next begins), by the
-                        // ends of the rows between, `skip` rows a stitch:
-                        // straight there could leave the shape.
-                        if let Some(from) = last_row {
-                            let hops = from.abs_diff(k) / skip.max(1);
-                            for h in 1..hops {
-                                let m = if k > from {
-                                    from + h * skip
+                }
+                Some(_) => {
+                    // Travel from the previous row's end along the
+                    // outline. To a row some way off (where a pass
+                    // over the rows ends and the next begins), by the
+                    // ends of the rows between, `skip` rows a stitch:
+                    // straight there could leave the shape.
+                    if let Some(from) = last_row {
+                        let hops = from.abs_diff(k) / skip.max(1);
+                        for h in 1..hops {
+                            let m = if k > from {
+                                from + h * skip
+                            } else {
+                                from - h * skip
+                            };
+                            let via = &rows[m];
+                            let (vxa, vxb) = row_ends(via);
+                            let vx = if p.feather > 0.0 {
+                                // Stay tucked behind the feathered tips so multi-row
+                                // return hops stay buried under the feathered stitches.
+                                let w = (via.xb - via.xa).max(0.0);
+                                let tuck = p.feather.min(w * 0.30);
+                                if forward {
+                                    (via.xa + tuck).clamp(vxa, vxb)
                                 } else {
-                                    from - h * skip
-                                };
-                                let via = &rows[m];
-                                pts.push(P::new(if forward { via.xa } else { via.xb }, via.y));
-                            }
-                        }
-                        let prev = *pts.last().unwrap();
-                        // Round a corner the straight way would cut: back
-                        // along the row just sewn to where this one is
-                        // over it, across, and along this row's line to
-                        // its start. All of it on a row or under one.
-                        let mut legs = vec![prev];
-                        if r.dogleg && skip == 1 {
-                            let x = prev.x.clamp(r.xa, r.xb);
-                            for q in [P::new(x, prev.y), P::new(x, r.y)] {
-                                if legs.last().is_some_and(|l| l.dist(q) > 1e-6) {
-                                    legs.push(q);
+                                    (via.xb - tuck).clamp(vxa, vxb)
                                 }
-                            }
-                        }
-                        legs.push(start);
-                        for w in legs.windows(2) {
-                            let d = w[0].dist(w[1]);
-                            let n = (d / p.len).ceil() as usize;
-                            for i in 1..n {
-                                pts.push(w[0].lerp(w[1], i as f64 / n as f64));
-                            }
-                            if d > 1e-6 {
-                                pts.push(w[1]);
-                            }
-                        }
-                        if pts.last().is_some_and(|l| l.dist(start) > 1e-6) {
-                            pts.push(start);
+                            } else if forward {
+                                via.xa
+                            } else {
+                                via.xb
+                            };
+                            pts.push(P::new(vx, via.y));
                         }
                     }
-                    None => pts.push(start),
-                }
-                last_row = Some(k);
-                let mut push = |q: P| {
-                    // Split the (rare) over-long first/last stitch of a row.
                     let prev = *pts.last().unwrap();
-                    let n = (prev.dist(q) / p.len).ceil() as usize;
-                    for i in 1..n {
-                        pts.push(prev.lerp(q, i as f64 / n as f64));
+                    // Round a corner the straight way would cut: back
+                    // along the row just sewn to where this one is
+                    // over it, across, and along this row's line to
+                    // its start. All of it on a row or under one.
+                    let mut legs = vec![prev];
+                    if p.feather > 0.0 && (prev.x - start.x).abs() >= p.min_stitch.max(3.0) {
+                        // Tuck the row turn behind the shorter feathered tooth so
+                        // adjacent long/short tips NEVER connect with a visible
+                        // diagonal sawtooth border (`\/\/\/`).
+                        let inner_x = if forward {
+                            prev.x.max(start.x).clamp(rxa, rxb)
+                        } else {
+                            prev.x.min(start.x).clamp(rxa, rxb)
+                        };
+                        for q in [P::new(inner_x, prev.y), P::new(inner_x, r.y)] {
+                            if legs.last().is_some_and(|l| l.dist(q) >= p.min_stitch.max(1.0)) {
+                                legs.push(q);
+                            }
+                        }
+                    } else if r.dogleg && skip == 1 {
+                        let x = prev.x.clamp(rxa, rxb);
+                        for q in [P::new(x, prev.y), P::new(x, r.y)] {
+                            if legs.last().is_some_and(|l| l.dist(q) > 1e-6) {
+                                legs.push(q);
+                            }
+                        }
                     }
-                    pts.push(q);
-                };
-                let xs_row = needles(r, off);
-                if forward {
-                    xs_row.iter().for_each(|&x| push(P::new(x, r.y)));
-                } else {
-                    xs_row.iter().rev().for_each(|&x| push(P::new(x, r.y)));
+                    legs.push(start);
+                    for w in legs.windows(2) {
+                        let d = w[0].dist(w[1]);
+                        let n = (d / p.len).ceil() as usize;
+                        for i in 1..n {
+                            pts.push(w[0].lerp(w[1], i as f64 / n as f64));
+                        }
+                        if d > 1e-6 {
+                            pts.push(w[1]);
+                        }
+                    }
+                    if pts.last().is_some_and(|l| l.dist(start) > 1e-6) {
+                        pts.push(start);
+                    }
                 }
-                push(P::new(xe, r.y));
+                None => pts.push(start),
             }
-            for q in pts.iter_mut() {
-                *q = q.rotate(cb, sb) + p.origin;
+            last_row = Some(k);
+            let mut push = |q: P| {
+                // Split the (rare) over-long first/last stitch of a row.
+                let prev = *pts.last().unwrap();
+                let n = (prev.dist(q) / p.len).ceil() as usize;
+                for i in 1..n {
+                    pts.push(prev.lerp(q, i as f64 / n as f64));
+                }
+                pts.push(q);
+            };
+            let xs_row = needles(r, rxa, rxb, off);
+            if forward {
+                xs_row.iter().for_each(|&x| push(P::new(x, r.y)));
+            } else {
+                xs_row.iter().rev().for_each(|&x| push(P::new(x, r.y)));
             }
-            pts
-        })
-        .collect()
+            push(P::new(xe, r.y));
+        }
+        for q in pts.iter_mut() {
+            *q = q.rotate(cb, sb) + p.origin;
+        }
+        pts
+    };
+
+    let skip = if p.min_stitch > p.spacing && p.spacing > 0.0 {
+        (p.min_stitch / p.spacing).ceil() as usize
+    } else {
+        1
+    };
+    let target_rot = p.exit_target.map(|t| (t - p.origin).rotate(c, s));
+    let row_dist = |r: &Row, t_rot: P| {
+        P::new(r.xa, r.y)
+            .dist(t_rot)
+            .min(P::new(r.xb, r.y).dist(t_rot))
+    };
+    // Wilcom Closest Join waist-split: only split the SINGLE section whose
+    // interior waist row is globally closest to `exit_target` — and strictly
+    // closer than EVERY section's natural end. Never split unrelated sections.
+    // Works for both single-pass (`skip == 1`) and multi-pass (`skip >= 2`,
+    // e.g. machines with `min_stitch >= 0.4 mm` like Brother M370M/PR).
+    let min_half = (skip + 1).max(2);
+    let split_choice: Option<(usize, usize)> = if let Some(t_rot) = target_rot
+        && p.pattern.is_none()
+    {
+        let global_end_best = sections
+            .iter()
+            .filter_map(|rows| {
+                rows.first()
+                    .zip(rows.last())
+                    .map(|(a, b)| row_dist(a, t_rot).min(row_dist(b, t_rot)))
+            })
+            .fold(f64::INFINITY, f64::min);
+        sections
+            .iter()
+            .enumerate()
+            .filter(|(_, rows)| rows.len() >= min_half * 2 + 1)
+            .filter_map(|(si, rows)| {
+                (min_half..=rows.len() - min_half)
+                    .map(|m| (si, m, row_dist(&rows[m], t_rot)))
+                    .min_by(|a, b| a.2.total_cmp(&b.2))
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .filter(|&(_, _, best_d)| best_d + 3.0 < global_end_best)
+            .map(|(si, m, _)| (si, m))
+    } else {
+        None
+    };
+
+    let mut out = Vec::with_capacity(sections.len() + usize::from(split_choice.is_some()));
+    for (si, rows) in sections.into_iter().enumerate() {
+        if let Some((split_si, m)) = split_choice
+            && si == split_si
+            && let Some(t_rot) = target_rot
+        {
+            if skip % 2 == 1 {
+                // Odd-pass fills traverse from index 0 to the far end:
+                // forward on `[..m]` exits at waist `m-1`, reversed on `[m..]`
+                // exits at waist `m`.
+                out.push(stitch_rows(&rows[..m], false, Some(t_rot)));
+                out.push(stitch_rows(&rows[m..], true, Some(t_rot)));
+            } else {
+                // Even-pass fills (e.g. skip=2 on 0.4 mm min-stitch machines)
+                // go out and back to index 0/1: reversing `[..m]` starts & ends
+                // at waist `m-1`/`m-2`, and `[m..]` starts & ends at waist
+                // `m`/`m+1` right next to `exit_target`.
+                let mut first_half: Vec<Row> = rows[..m].to_vec();
+                first_half.reverse();
+                out.push(stitch_rows(&first_half, false, Some(t_rot)));
+                out.push(stitch_rows(&rows[m..], false, Some(t_rot)));
+            }
+            continue;
+        }
+        out.push(stitch_rows(&rows, false, None));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -476,6 +631,8 @@ mod tests {
             min_stitch: 0.0,
             origin: P::default(),
             pattern: None,
+            exit_target: None,
+            feather: 0.0,
         }
     }
 
@@ -781,6 +938,38 @@ mod tests {
                 > s.len() / 2
         );
     }
+
+    #[test]
+    fn closest_join_waist_split_exits_at_interior_side() {
+        let mut p = params();
+        p.spacing = 4.0;
+        let rect = vec![
+            P::new(0.0, 0.0),
+            P::new(60.0, 0.0),
+            P::new(60.0, 100.0),
+            P::new(0.0, 100.0),
+        ];
+        let target = P::new(60.0, 50.0);
+        p.exit_target = Some(target);
+        let secs = tatami(&[rect.clone()], FillRule::NonZero, &p);
+        assert_eq!(secs.len(), 2, "waist exit splits into two halves");
+        let last = *secs[1].last().unwrap();
+        assert!(
+            last.dist(target) <= p.spacing,
+            "second half should exit right at the waist target: last={last:?}"
+        );
+        // Also works with alternating passes (`min_stitch > spacing`, e.g. Brother M370M).
+        let mut p_skip2 = p;
+        p_skip2.spacing = 3.8;
+        p_skip2.min_stitch = 4.0;
+        let secs2 = tatami(&[rect], FillRule::NonZero, &p_skip2);
+        assert_eq!(secs2.len(), 2, "skip=2 waist exit splits into two halves");
+        let last2 = *secs2[1].last().unwrap();
+        assert!(
+            last2.dist(target) <= p_skip2.spacing * 2.0,
+            "skip=2 second half should exit right at the waist target: last={last2:?}"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -806,6 +995,8 @@ mod circle_tests {
             min_stitch: 0.0,
             origin: P::default(),
             pattern: None,
+            exit_target: None,
+            feather: 0.0,
         };
         let secs = tatami(&[ring], FillRule::NonZero, &p);
         assert_eq!(secs.len(), 1);

@@ -1,4 +1,10 @@
 import {colorHex, StitchCanvas} from "./canvas.js";
+import {
+  TRACE_MODES,
+  TraceModal,
+  applyAdviceToOptions,
+  traceModeLabel,
+} from "./trace_modal.js";
 
 const byId = id => document.getElementById(id);
 const file = byId("file");
@@ -9,6 +15,8 @@ const progress = byId("progress");
 const play = byId("play");
 const tabs = byId("tabs");
 const fileLimit = 5 * 1024 * 1024;
+const imageLimit = 20 * 1024 * 1024;
+const imageFileRe = /\.(png|jpe?g|webp|gif|bmp)$/i;
 const numbers = new Set(["spacing", "length", "angle"]);
 const kinds = {
   fill: "榻榻米", satin: "平包针", run: "单针", contour: "轮廓榻榻米",
@@ -23,6 +31,8 @@ const formatCount = new Intl.NumberFormat("zh-CN");
 const openDocs = [];
 const canvas = new StitchCanvas(byId("canvas"), selectObject, moveObject);
 let worker;
+let traceWorker;
+let traceQueue = Promise.resolve();
 let busy = false;
 let synced = false;
 let active;
@@ -31,6 +41,12 @@ let options;
 let playing = false;
 let lastFrame;
 let position = 0;
+let refShowCleaned = true;
+let refObjectUrl = "";
+
+for (const m of TRACE_MODES) {
+  byId("toolbar-trace-mode").add(new Option(m.title, m.id));
+}
 
 for (const [id, label] of Object.entries(kinds)) {
   byId("kind").add(new Option(label, id));
@@ -47,12 +63,21 @@ function setStatus(message, error = false) {
 }
 
 function updateControls() {
-  for (const action of ["open", "sample", "undo", "redo", "play"]) {
+  for (const action of ["open", "sample", "library", "retrace-modal", "ref-preview", "undo", "redo", "play"]) {
     const disabled = busy || (action === "undo" && !active?.undo.length)
-      || (action === "redo" && !active?.redo.length) || (action === "play" && !scene?.stitches);
+      || (action === "redo" && !active?.redo.length) || (action === "play" && !scene?.stitches)
+      || ((action === "retrace-modal" || action === "ref-preview") && !active?.traceSource);
     for (const button of document.querySelectorAll('[data-action="' + action + '"]')) {
       button.disabled = disabled;
     }
+  }
+  const hasTrace = Boolean(active?.traceSource);
+  byId("trace-mode-bar").hidden = !hasTrace;
+  if (hasTrace) {
+    byId("toolbar-trace-mode").value = active.traceSource.opts.mode;
+    byId("toolbar-trace-mode").disabled = busy;
+  } else {
+    hideRefOverlay();
   }
   for (const button of document.querySelectorAll("[data-download]")) {
     button.disabled = busy || !synced || (button.dataset.download !== "svg" && !scene?.stitches);
@@ -65,6 +90,93 @@ function updateControls() {
   byId("document-fields").disabled = busy || !scene;
   progress.disabled = busy || !scene?.stitches;
 }
+
+function requestTrace(bytes, traceOpts) {
+  const runOne = () => {
+    traceWorker ??= new Worker(new URL("./worker.js", import.meta.url), {type: "module"});
+    return new Promise((resolve, reject) => {
+      const stop = error => {
+        clearTimeout(timer);
+        traceWorker?.terminate();
+        traceWorker = undefined;
+        reject(error);
+      };
+      const timer = setTimeout(() => stop(new Error("图像矢量化超时，请缩小图片或减少颜色后重试。")), 60_000);
+      traceWorker.onerror = () => stop(new Error("无法启动矢量化引擎，请刷新网页后重试。"));
+      traceWorker.onmessage = ({data}) => {
+        clearTimeout(timer);
+        if (data.error) reject(new Error(data.error));
+        else resolve(data.result);
+      };
+      traceWorker.postMessage({action: "trace", bytes, options: traceOpts});
+    });
+  };
+  const next = traceQueue.then(runOne, runOne);
+  traceQueue = next.catch(() => {});
+  return next;
+}
+
+function hideRefOverlay() {
+  byId("ref-overlay").hidden = true;
+  document.querySelector('[data-action="ref-preview"]')?.setAttribute("aria-pressed", "false");
+  if (refObjectUrl) {
+    URL.revokeObjectURL(refObjectUrl);
+    refObjectUrl = "";
+  }
+}
+
+function renderRefOverlay() {
+  const src = active?.traceSource;
+  if (!src) {
+    hideRefOverlay();
+    return;
+  }
+  const showCleaned = src.aiCleaned && refShowCleaned;
+  const bytes = showCleaned ? src.activeBytes : src.rawBytes;
+  const mime = showCleaned ? "image/png" : src.mime;
+  if (refObjectUrl) URL.revokeObjectURL(refObjectUrl);
+  refObjectUrl = URL.createObjectURL(new Blob([bytes], {type: mime}));
+  byId("ref-overlay-img").src = refObjectUrl;
+  byId("ref-overlay-title").textContent = showCleaned
+    ? "参考图 · 提纯稿"
+    : src.fromLibrary
+      ? "参考图 · 提纯底稿"
+      : "参考图 · 原图";
+  const toggleBtn = byId("ref-toggle-src");
+  toggleBtn.hidden = !src.aiCleaned;
+  toggleBtn.textContent = showCleaned ? "切到原图" : "切到提纯稿";
+  byId("ref-overlay").hidden = false;
+  document.querySelector('[data-action="ref-preview"]')?.setAttribute("aria-pressed", "true");
+}
+
+const traceModal = new TraceModal({
+  requestTrace,
+  getHoop: () => scene?.hoop ?? [100, 100],
+  onOpenLibrary: () => traceModal.openLibraryModal(),
+  onCommit: ({traced, target, traceSource}) => {
+    run(`正在生成「${traceModeLabel(traceSource.opts.mode)}」线迹…`, async () => {
+      if (target === "replace" && active) {
+        active.svg = traced.svg;
+        active.traceSource = traceSource;
+        active.selected = -1;
+        await plan(active, {objects: {}}, false);
+      } else {
+        const doc = {
+          svg: traced.svg,
+          name: traceSource.name,
+          filename: traceSource.name + ".svg",
+          undo: [],
+          redo: [],
+          selected: -1,
+          traceSource,
+        };
+        await plan(doc, {objects: {}}, true);
+      }
+      if (!byId("ref-overlay").hidden) renderRefOverlay();
+      setStatus(`已应用「${traceModeLabel(traceSource.opts.mode)}」（${traced.colors.length} 色，${traced.shapes + traced.lines} 个对象）`);
+    });
+  },
+});
 
 function requestEngine(message) {
   worker ??= new Worker(new URL("./worker.js", import.meta.url), {type: "module"});
@@ -240,7 +352,10 @@ async function plan(doc, edits, reset) {
   showSelection();
   progress.max = Math.max(1, scene.stitches);
   setPosition(scene.stitches);
-  byId("metrics").textContent = formatCount.format(scene.stitches) + " 针 · " + scene.blocks.length + " 个色段";
+  const trims = scene.trims ?? 0;
+  const estMin = Math.max(1, Math.round(scene.stitches / 400 + trims * 0.1 + Math.max(0, scene.blocks.length - 1) * 0.75));
+  byId("metrics").textContent =
+    `${formatCount.format(scene.stitches)} 针 · ${scene.blocks.length} 色段 · ${trims} 次剪线 · 约 ${estMin} 分钟`;
   byId("dimensions").textContent = scene.width.toFixed(1) + " × " + scene.height.toFixed(1) + " mm";
 
   const messages = [];
@@ -307,8 +422,20 @@ function importArtwork(filename, read) {
 
 function importFile(selected) {
   if (!selected || busy) return;
+  const isImage = imageFileRe.test(selected.name)
+    || (selected.type && selected.type.startsWith("image/") && selected.type !== "image/svg+xml");
+  if (isImage) {
+    if (selected.size > imageLimit) {
+      setStatus("图片文件不能超过 20 MiB。", true);
+      return;
+    }
+    traceModal.openFromFile(selected, {target: "open"}).catch(err => {
+      setStatus(err.message || String(err), true);
+    });
+    return;
+  }
   if (!/\.svg$/i.test(selected.name) && selected.type !== "image/svg+xml") {
-    setStatus("请选择 SVG 文件。", true);
+    setStatus("请选择 SVG 或图片文件（PNG / JPG / WebP）。", true);
     return;
   }
   if (selected.size > fileLimit) {
@@ -381,6 +508,17 @@ function setTool(tool) {
 
 const actions = {
   open: () => file.click(),
+  library: () => traceModal.openLibraryModal(),
+  "retrace-modal": () => {
+    if (active?.traceSource) {
+      traceModal.openForRetrace(active.traceSource).catch(err => setStatus(err.message || String(err), true));
+    }
+  },
+  "ref-preview": () => {
+    if (!active?.traceSource) return;
+    if (byId("ref-overlay").hidden) renderRefOverlay();
+    else hideRefOverlay();
+  },
   sample: () => importArtwork("森林徽章.svg", async () => {
     const response = await fetch("./sample.svg");
     if (!response.ok) throw new Error("示例加载失败。");
@@ -423,6 +561,27 @@ document.addEventListener("click", event => {
 file.addEventListener("change", () => {
   importFile(file.files[0]);
   file.value = "";
+});
+byId("toolbar-trace-mode").addEventListener("change", event => {
+  const mode = event.target.value;
+  if (!active?.traceSource || busy) return;
+  const src = active.traceSource;
+  const nextOpts = structuredClone(src.opts);
+  nextOpts.mode = mode;
+  if (src.aiAdvice) applyAdviceToOptions(src.aiAdvice, nextOpts, mode);
+  run(`正在切换到「${traceModeLabel(mode)}」…`, async () => {
+    const traced = await requestTrace(new Uint8Array(src.activeBytes), nextOpts);
+    src.opts = nextOpts;
+    active.svg = traced.svg;
+    active.selected = -1;
+    await plan(active, {objects: {}}, false);
+    setStatus(`已切换为「${traceModeLabel(mode)}」（${traced.colors.length} 色，${traced.shapes + traced.lines} 个对象）`);
+  });
+});
+byId("ref-close").addEventListener("click", hideRefOverlay);
+byId("ref-toggle-src").addEventListener("click", () => {
+  refShowCleaned = !refShowCleaned;
+  renderRefOverlay();
 });
 board.addEventListener("dragover", event => {
   event.preventDefault();

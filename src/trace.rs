@@ -14,15 +14,104 @@ use vectorcraft_trace::{Mode, Palette, Raster, TraceError, TraceParams, TraceRes
 /// File extensions that open as traced images.
 pub const IMAGE_FORMATS: [&str; 7] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tiff"];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TraceMode {
+    #[default]
+    Preview,
+    Regions,
+    Directional,
+    Contour,
+    Layered,
+    Streamline,
+}
+
+impl TraceMode {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Preview => "preview",
+            Self::Regions => "regions",
+            Self::Directional => "directional",
+            Self::Contour => "contour",
+            Self::Layered => "layered",
+            Self::Streamline => "streamline",
+        }
+    }
+
+    pub(crate) fn from_id(id: &str) -> Option<Self> {
+        [
+            Self::Preview,
+            Self::Regions,
+            Self::Directional,
+            Self::Contour,
+            Self::Layered,
+            Self::Streamline,
+        ]
+        .into_iter()
+        .find(|mode| mode.id() == id)
+    }
+
+    fn tag_svg(self, mut svg: String) -> String {
+        if let Some(start) = svg.find("<svg ") {
+            svg.insert_str(
+                start + "<svg".len(),
+                &format!(" data-zigzag-trace-mode=\"{}\"", self.id()),
+            );
+        }
+        svg
+    }
+}
+
 /// Whether `ext` (no dot, any case) is an image this module traces.
 pub fn is_image(ext: &str) -> bool {
     let e = ext.to_ascii_lowercase();
     IMAGE_FORMATS.contains(&e.as_str()) || e == "tif"
 }
 
+/// Discrete speckle and transition-fragment cleanup level for embroidery digitizing.
+/// Separating high-contrast fine details from low-contrast transition speckles avoids
+/// the classic single-threshold trade-off between preserving fine veins and preventing
+/// hundreds of tiny multi-color patches / thread trims.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CleanupLevel {
+    /// Keep fine high-contrast veins, lines, and delicate details down to ~0.18 mm².
+    PreserveFine,
+    /// Contrast-aware balanced cleanup: keeps high-contrast details while merging
+    /// low-contrast transition speckles and anti-aliasing fringes.
+    #[default]
+    Balanced,
+    /// Aggressively merge small speckles and narrow slivers to minimize trims and sew time.
+    SimplifySpeckles,
+}
+
+impl CleanupLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CleanupLevel::PreserveFine => "preserve_fine",
+            CleanupLevel::Balanced => "balanced",
+            CleanupLevel::SimplifySpeckles => "simplify_speckles",
+        }
+    }
+
+    pub fn from_str_loose(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "preserve_fine" | "preserve_fine_lines" | "fine" | "low" => {
+                Some(CleanupLevel::PreserveFine)
+            }
+            "balanced" | "medium" | "auto" => Some(CleanupLevel::Balanced),
+            "simplify_speckles" | "simplify" | "strong" | "high" => {
+                Some(CleanupLevel::SimplifySpeckles)
+            }
+            _ => None,
+        }
+    }
+}
+
 /// How to trace an image for embroidery.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TraceOptions {
+    /// Preview follows the existing vector tracer; Regions retains a pixel
+    /// ownership map and emits one editable compound path per connected area.
+    pub mode: TraceMode,
     /// How many thread colours, 2–10; 0 finds them.
     pub colors: u32,
     /// Leave out the white background (and other white areas).
@@ -35,6 +124,8 @@ pub struct TraceOptions {
     pub detail: f64,
     /// Areas smaller than this across (mm) are dropped as specks.
     pub speckle_mm: f64,
+    /// Contrast-aware speckle and fragment cleanup preset.
+    pub cleanup: CleanupLevel,
     /// Width of the traced artwork (mm).
     pub width_mm: f64,
     /// Thread colours to use: each traced colour becomes the nearest of these.
@@ -51,12 +142,14 @@ pub struct TraceOptions {
 impl Default for TraceOptions {
     fn default() -> Self {
         TraceOptions {
+            mode: TraceMode::Preview,
             colors: 0,
             remove_background: true,
             lines: false,
             line_width_mm: 1.5,
             detail: 60.0,
-            speckle_mm: 1.0,
+            speckle_mm: 0.5,
+            cleanup: CleanupLevel::Balanced,
             width_mm: 80.0,
             threads: Vec::new(),
             palette: Vec::new(),
@@ -108,6 +201,10 @@ pub fn trace_bytes(bytes: &[u8], o: &TraceOptions) -> Result<Traced> {
 
 /// Trace `img` with `o`.
 pub fn trace(img: &Image, o: &TraceOptions) -> Result<Traced> {
+    if o.mode != TraceMode::Preview {
+        return trace_regions(img, o, crate::digitizing::guides::Guides::default())
+            .map(|(traced, _, _)| traced);
+    }
     let r = &img.raster;
     let width_mm = if o.width_mm.is_finite() && o.width_mm > 1.0 {
         o.width_mm
@@ -171,7 +268,7 @@ pub fn trace(img: &Image, o: &TraceOptions) -> Result<Traced> {
             Err(e) => return Err(explain(e)),
         }
     };
-    Ok(to_svg(
+    let mut traced = to_svg(
         &result,
         r,
         mm,
@@ -179,7 +276,151 @@ pub fn trace(img: &Image, o: &TraceOptions) -> Result<Traced> {
         (&o.palette, o.palette_reach),
         o.remove_background,
         method,
-    ))
+    );
+    traced.svg = o.mode.tag_svg(traced.svg);
+    Ok(traced)
+}
+
+/// Trace into editable regions with optional source-space mask corrections.
+pub fn trace_regions(
+    img: &Image,
+    o: &TraceOptions,
+    mut guides: crate::digitizing::guides::Guides,
+) -> Result<(
+    Traced,
+    crate::digitizing::DigitizedImage,
+    crate::digitizing::guides::Guides,
+)> {
+    let r = &img.raster;
+    let width_mm = if o.width_mm.is_finite() && o.width_mm > 1.0 {
+        o.width_mm
+    } else {
+        80.0
+    };
+    // Millimetres per pixel.
+    let mm = width_mm / f64::from(r.width.max(1));
+    let px = |v_mm: f64| (v_mm / mm).max(0.0);
+    let detail = if o.detail.is_finite() {
+        o.detail.clamp(0.0, 100.0)
+    } else {
+        60.0
+    };
+    let colors = if (2..=10).contains(&o.colors) {
+        Some(o.colors)
+    } else {
+        None
+    };
+
+    // Derive physical mm-based segmentation thresholds from cleanup preset and trace mode.
+    // Block-based modes (Contour / Directional / Regions) turn every connected component into
+    // an independent Tatami fill (so tiny low-contrast slivers cause ugly stitches and trims),
+    // while Layered / Streamline natively route narrow widths to satin or single-run veins.
+    let is_block_mode = matches!(
+        o.mode,
+        TraceMode::Contour | TraceMode::Directional | TraceMode::Regions
+    );
+    let px_per_mm = px(1.0);
+    let px_per_mm2 = px_per_mm * px_per_mm;
+    let detail_scale = (1.30 - 0.005 * detail).clamp(0.75, 1.35);
+    let speckle_floor_mm2 = o.speckle_mm.max(0.0).powi(2) * 0.5;
+    let (hard_mm2, soft_mm2, sliver_mm, contrast_de, de_fringe, disk_r) = match o.cleanup {
+        CleanupLevel::PreserveFine => (
+            0.18_f64.max(speckle_floor_mm2),
+            (if is_block_mode { 1.6 } else { 1.0 }) * detail_scale,
+            if is_block_mode { 0.65 } else { 0.45 },
+            28.0,
+            1usize,
+            1isize,
+        ),
+        CleanupLevel::Balanced => (
+            0.35_f64.max(speckle_floor_mm2),
+            (if is_block_mode { 4.0 } else { 2.2 }) * detail_scale,
+            if is_block_mode { 0.95 } else { 0.70 },
+            34.0,
+            2usize,
+            if is_block_mode { 2 } else { 1 },
+        ),
+        CleanupLevel::SimplifySpeckles => (
+            (if is_block_mode { 1.2_f64 } else { 0.7_f64 }).max(speckle_floor_mm2),
+            (if is_block_mode { 9.0 } else { 5.0 }) * detail_scale,
+            if is_block_mode { 1.30 } else { 1.00 },
+            42.0,
+            3usize,
+            if is_block_mode { 3 } else { 2 },
+        ),
+    };
+    let hard_min_px = (hard_mm2 * px_per_mm2).ceil().max(16.0) as usize;
+    let soft_min_px = (soft_mm2 * px_per_mm2).ceil().max(hard_min_px as f64) as usize;
+    let seg_cfg = crate::digitizing::SegmentConfig {
+        hard_min_px,
+        soft_min_px,
+        narrow_sliver_px: sliver_mm * px_per_mm,
+        contrast_delta_e: contrast_de,
+        de_fringe_passes: de_fringe,
+        disk_radius: disk_r,
+        protect_high_contrast_in_disk: true,
+        color_aware_merge: true,
+    };
+    let segmented = crate::digitizing::from_rgba_configured(
+        r.width as usize,
+        r.height as usize,
+        &r.rgba,
+        colors.unwrap_or(6) as usize,
+        seg_cfg,
+        &guides.mask_edits,
+    )?;
+    let mut used = Vec::<[u8; 3]>::new();
+    let mut mapped = Vec::new();
+    for region in segmented.regions() {
+        let c = if let Some(n) = o
+            .palette
+            .iter()
+            .copied()
+            .min_by(|a, b| {
+                crate::formats::perceptual_distance(region.source_color, *a).total_cmp(
+                    &crate::formats::perceptual_distance(region.source_color, *b),
+                )
+            })
+            .filter(|c| {
+                crate::formats::perceptual_distance(region.source_color, *c) <= o.palette_reach
+            }) {
+            n
+        } else {
+            nearest(region.source_color, &o.threads)
+        };
+        mapped.push(c);
+        if !used.contains(&c) {
+            used.push(c);
+        }
+    }
+    let (svg, lines, method) = if o.mode == TraceMode::Layered {
+        guides = guides.with_axis(&segmented, img.rgba());
+        let (svg, lines) = segmented.layered_svg(width_mm, &mapped, img.rgba(), &guides);
+        (svg, lines, "layered")
+    } else if o.mode == TraceMode::Streamline {
+        guides = guides.with_axis(&segmented, img.rgba());
+        let (svg, lines) = segmented.streamline_svg(width_mm, &mapped, img.rgba(), &guides);
+        (svg, lines, "streamline")
+    } else if matches!(o.mode, TraceMode::Directional | TraceMode::Contour) {
+        guides = guides.with_axis(&segmented, img.rgba());
+        let contour = o.mode == TraceMode::Contour;
+        let (svg, lines) = segmented.directional_svg(width_mm, &mapped, img.rgba(), &guides, contour);
+        (svg, lines, if contour { "contour" } else { "directional" })
+    } else {
+        (
+            segmented.to_svg_with_colors(width_mm, &mapped),
+            0,
+            "regions",
+        )
+    };
+    let traced = Traced {
+        svg: o.mode.tag_svg(svg),
+        colors: used,
+        shapes: segmented.regions().len(),
+        lines,
+        method,
+    };
+    Ok((traced, segmented, guides))
 }
 
 fn run(r: &Raster, p: &TraceParams) -> Result<TraceResult> {

@@ -1,4 +1,4 @@
-import init, {WebDesign, editor_options} from "./pkg/zigzag.js";
+import init, {WebDesign, editor_options, trace_image} from "./pkg/zigzag.js";
 
 let ready;
 let current;
@@ -25,6 +25,10 @@ self.onmessage = async ({data}) => {
         next.free();
         throw error;
       }
+    } else if (data.action === "trace") {
+      const bytes = data.bytes instanceof Uint8Array ? data.bytes : new Uint8Array(data.bytes);
+      const result = JSON.parse(trace_image(bytes, JSON.stringify(data.options ?? {})));
+      self.postMessage({result});
     } else {
       const bytes = current.download(data.format);
       self.postMessage({result: bytes}, [bytes.buffer]);

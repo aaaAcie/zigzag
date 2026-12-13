@@ -10,6 +10,6 @@ fi
 
 cargo rustc --locked --release --lib --target wasm32-unknown-unknown --features web --target-dir target --crate-type cdylib
 mkdir -p web/dist
-cp web/index.html web/style.css web/app.js web/canvas.js web/worker.js web/sample.svg web/dist/
+cp web/index.html web/style.css web/app.js web/canvas.js web/worker.js web/trace_modal.js web/sample.svg web/dist/
 wasm-bindgen target/wasm32-unknown-unknown/release/zigzag.wasm \
     --target web --no-typescript --out-dir web/dist/pkg
