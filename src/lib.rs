@@ -21,6 +21,9 @@ pub mod svg;
 pub mod trace;
 pub mod wilcom;
 
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+mod web;
+
 use anyhow::Result;
 use std::path::Path;
 

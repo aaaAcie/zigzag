@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="74mm" height="64mm" viewBox="0 0 74 64">
+  <path id="徽章" fill="#233e34" d="M37 2 61 10Q69 13 69 21v21q0 7-7 11L37 62 12 53Q5 49 5 42V21q0-8 8-11Z"/>
+  <path id="边缘" fill="none" stroke="#edc47e" stroke-width="0.5" d="M37 6 60 14q5 2 5 8v19q0 5-5 8l-23 9-23-9q-5-3-5-8V22q0-6 5-8Z"/>
+  <path id="叶片_左" fill="#85ac7c" d="M36 40C21 42 16 33 18 23c9 1 17 6 18 17Z"/>
+  <path id="叶片_右" fill="#bcce84" d="M38 34c0-11 8-17 18-17 0 11-8 17-18 17Z"/>
+  <path id="叶茎" fill="none" stroke="#edc47e" stroke-width="0.8" d="M34 49q2-17 14-26m-12 16-11-10"/>
+</svg>
