@@ -188,6 +188,8 @@ pub struct Traced {
     pub lines: usize,
     /// How it was traced, for the person: "flat logo" or "posterized".
     pub method: &'static str,
+    /// Whether an aligned raw texture image guided stitch directions.
+    pub texture_guided: bool,
 }
 
 /// The most anchor points a trace may have before it is refused (a photo
@@ -196,14 +198,43 @@ const MAX_ANCHORS: usize = 60_000;
 
 /// Trace an image file's bytes.
 pub fn trace_bytes(bytes: &[u8], o: &TraceOptions) -> Result<Traced> {
-    trace(&Image::decode(bytes)?, o)
+    trace_bytes_with_texture(bytes, None, o)
+}
+
+/// Trace an image file's bytes, optionally extracting stitch-direction flow from
+/// a separate raw textured source image (e.g. original photo before AI purification).
+pub fn trace_bytes_with_texture(
+    bytes: &[u8],
+    texture_bytes: Option<&[u8]>,
+    o: &TraceOptions,
+) -> Result<Traced> {
+    let img = Image::decode(bytes)?;
+    let texture = match texture_bytes {
+        Some(tb) if !tb.is_empty() => Some(Image::decode(tb)?),
+        _ => None,
+    };
+    trace_with_texture(&img, texture.as_ref(), o)
 }
 
 /// Trace `img` with `o`.
 pub fn trace(img: &Image, o: &TraceOptions) -> Result<Traced> {
+    trace_with_texture(img, None, o)
+}
+
+/// Trace `img` with `o`, optionally guiding stitch directions with a raw `texture` image.
+pub fn trace_with_texture(
+    img: &Image,
+    texture: Option<&Image>,
+    o: &TraceOptions,
+) -> Result<Traced> {
     if o.mode != TraceMode::Preview {
-        return trace_regions(img, o, crate::digitizing::guides::Guides::default())
-            .map(|(traced, _, _)| traced);
+        return trace_regions_with_texture(
+            img,
+            texture,
+            o,
+            crate::digitizing::guides::Guides::default(),
+        )
+        .map(|(traced, _, _)| traced);
     }
     let r = &img.raster;
     let width_mm = if o.width_mm.is_finite() && o.width_mm > 1.0 {
@@ -284,6 +315,20 @@ pub fn trace(img: &Image, o: &TraceOptions) -> Result<Traced> {
 /// Trace into editable regions with optional source-space mask corrections.
 pub fn trace_regions(
     img: &Image,
+    o: &TraceOptions,
+    guides: crate::digitizing::guides::Guides,
+) -> Result<(
+    Traced,
+    crate::digitizing::DigitizedImage,
+    crate::digitizing::guides::Guides,
+)> {
+    trace_regions_with_texture(img, None, o, guides)
+}
+
+/// Trace into editable regions with optional raw texture guidance and mask corrections.
+pub fn trace_regions_with_texture(
+    img: &Image,
+    texture: Option<&Image>,
     o: &TraceOptions,
     mut guides: crate::digitizing::guides::Guides,
 ) -> Result<(
@@ -393,24 +438,41 @@ pub fn trace_regions(
             used.push(c);
         }
     }
-    let (svg, lines, method) = if o.mode == TraceMode::Layered {
+    let aligned_texture: Option<Vec<u8>> = if matches!(
+        o.mode,
+        TraceMode::Layered | TraceMode::Streamline | TraceMode::Directional | TraceMode::Contour
+    ) {
+        texture.and_then(|tex| {
+            let (tw, th) = tex.size();
+            segmented.align_texture(tex.rgba(), tw as usize, th as usize)
+        })
+    } else {
+        None
+    };
+    let tex_rgba = aligned_texture.as_deref();
+
+    let (svg, lines, method, texture_guided) = if o.mode == TraceMode::Layered {
         guides = guides.with_axis(&segmented, img.rgba());
-        let (svg, lines) = segmented.layered_svg(width_mm, &mapped, img.rgba(), &guides);
-        (svg, lines, "layered")
+        let (svg, lines, guided) =
+            segmented.layered_svg(width_mm, &mapped, img.rgba(), tex_rgba, &guides);
+        (svg, lines, "layered", guided)
     } else if o.mode == TraceMode::Streamline {
         guides = guides.with_axis(&segmented, img.rgba());
-        let (svg, lines) = segmented.streamline_svg(width_mm, &mapped, img.rgba(), &guides);
-        (svg, lines, "streamline")
+        let (svg, lines, guided) =
+            segmented.streamline_svg(width_mm, &mapped, img.rgba(), tex_rgba, &guides);
+        (svg, lines, "streamline", guided)
     } else if matches!(o.mode, TraceMode::Directional | TraceMode::Contour) {
         guides = guides.with_axis(&segmented, img.rgba());
         let contour = o.mode == TraceMode::Contour;
-        let (svg, lines) = segmented.directional_svg(width_mm, &mapped, img.rgba(), &guides, contour);
-        (svg, lines, if contour { "contour" } else { "directional" })
+        let (svg, lines, guided) =
+            segmented.directional_svg(width_mm, &mapped, img.rgba(), tex_rgba, &guides, contour);
+        (svg, lines, if contour { "contour" } else { "directional" }, guided)
     } else {
         (
             segmented.to_svg_with_colors(width_mm, &mapped),
             0,
             "regions",
+            false,
         )
     };
     let traced = Traced {
@@ -419,6 +481,7 @@ pub fn trace_regions(
         shapes: segmented.regions().len(),
         lines,
         method,
+        texture_guided,
     };
     Ok((traced, segmented, guides))
 }
@@ -563,6 +626,7 @@ fn to_svg(
         shapes,
         lines,
         method,
+        texture_guided: false,
     }
 }
 
@@ -712,5 +776,169 @@ mod tests {
     #[test]
     fn garbage_is_an_error() {
         assert!(trace_bytes(b"not an image", &TraceOptions::default()).is_err());
+    }
+
+    #[test]
+    fn dual_input_texture_guides_layered_streamline_and_directional_modes() {
+        // Purified clean 2-color subject (120x100) on white backdrop.
+        let purified = Image {
+            raster: Raster::from_fn(120, 100, |x, y| {
+                if (12..108).contains(&x) && (10..90).contains(&y) {
+                    if x < 60 {
+                        [34, 92, 46, 255]
+                    } else {
+                        [116, 178, 84, 255]
+                    }
+                } else {
+                    [255, 255, 255, 255]
+                }
+            }),
+        };
+        // Different-sized raw textured image (150x120) with 45° ridges on the left
+        // half and 135° ridges on the right half.
+        let raw_textured = Image {
+            raster: Raster::from_fn(150, 120, |x, y| {
+                if (18..132).contains(&x) && (14..106).contains(&y) {
+                    let left = x < 75;
+                    let coord = if left {
+                        x as f64 - y as f64
+                    } else {
+                        x as f64 + y as f64
+                    };
+                    let delta = (36.0 * (2.0 * std::f64::consts::PI * coord / 6.0).sin()).round();
+                    let base = if left { [34.0, 92.0, 46.0] } else { [116.0, 178.0, 84.0] };
+                    [
+                        (base[0] + delta).clamp(0.0, 255.0) as u8,
+                        (base[1] + delta).clamp(0.0, 255.0) as u8,
+                        (base[2] + delta).clamp(0.0, 255.0) as u8,
+                        255,
+                    ]
+                } else {
+                    [255, 255, 255, 255]
+                }
+            }),
+        };
+
+        // 1. Layered mode: texture_guided = true and smoother upper_len >= 4.8 mm.
+        let layered_opts = TraceOptions {
+            mode: TraceMode::Layered,
+            colors: 2,
+            width_mm: 40.0,
+            ..TraceOptions::default()
+        };
+        let layered = trace_with_texture(&purified, Some(&raw_textured), &layered_opts).unwrap();
+        assert!(layered.texture_guided);
+        assert!(
+            layered.svg.contains("_l=4.8_") || layered.svg.contains("_l=5."),
+            "expected smoother upper stitch length in layered SVG: {}",
+            layered.svg
+        );
+        let layered_flat = trace_with_texture(&purified, Some(&purified), &layered_opts).unwrap();
+        assert!(!layered_flat.texture_guided);
+
+        // 2. Streamline mode: texture_guided = true, longer l=4.6 runs, valid stitchable SVG.
+        let stream_opts = TraceOptions {
+            mode: TraceMode::Streamline,
+            colors: 2,
+            width_mm: 40.0,
+            ..TraceOptions::default()
+        };
+        let stream = trace_with_texture(&purified, Some(&raw_textured), &stream_opts).unwrap();
+        assert!(stream.texture_guided);
+        assert!(
+            stream.svg.contains("_run_r=1_l=4.6_"),
+            "expected l=4.6 smooth streamline runs: {}",
+            stream.svg
+        );
+        let doc = crate::document::Document::from_svg(&stream.svg, "stream_tex", None).unwrap();
+        assert!(doc.plan().stitch_count() > 100);
+
+        // 3. Directional mode: texture_guided = true and opposing 45° / 135° fill angles.
+        let dir_opts = TraceOptions {
+            mode: TraceMode::Directional,
+            colors: 2,
+            width_mm: 40.0,
+            ..TraceOptions::default()
+        };
+        let dir = trace_with_texture(&purified, Some(&raw_textured), &dir_opts).unwrap();
+        assert!(dir.texture_guided);
+        let dir_doc = crate::document::Document::from_svg(&dir.svg, "dir_tex", None).unwrap();
+        let angles: Vec<f64> = dir_doc
+            .shapes
+            .iter()
+            .filter_map(|s| s.params.angle)
+            .collect();
+        assert!(
+            angles.iter().any(|&a| (a - 45.0).abs() <= 6.0)
+                && angles.iter().any(|&a| (a - 135.0).abs() <= 6.0),
+            "expected ~45° and ~135° region angles, got {angles:?}"
+        );
+    }
+
+    #[test]
+    fn layered_mode_skips_cross_grain_satin_when_texture_runs_along_stripe() {
+        // 160x120 image at width_mm = 40.0 (4 px/mm):
+        // Dark green leaf body (x=12..148, y=12..108) with one sleek horizontal light-green
+        // stripe (x=36..124 -> 22 mm long, y=54..65 -> 2.75 mm tall), whose 2-rail Satin
+        // stitches would run vertically (~90°).
+        let purified = Image {
+            raster: Raster::from_fn(160, 120, |x, y| {
+                if (12..148).contains(&x) && (12..108).contains(&y) {
+                    if (36..124).contains(&x) && (54..65).contains(&y) {
+                        [145, 210, 110, 255]
+                    } else {
+                        [32, 90, 44, 255]
+                    }
+                } else {
+                    [255, 255, 255, 255]
+                }
+            }),
+        };
+        // Raw texture with strong HORIZONTAL (0°) embroidery stitches — perpendicular to
+        // the stripe's 90° candidate 2-rail Satin.
+        let horiz_tex = Image {
+            raster: Raster::from_fn(160, 120, |x, y| {
+                if (12..148).contains(&x) && (12..108).contains(&y) {
+                    let delta = (30.0 * (2.0 * std::f64::consts::PI * y as f64 / 5.0).sin()).round();
+                    let base = if (36..124).contains(&x) && (54..65).contains(&y) {
+                        [145.0, 210.0, 110.0]
+                    } else {
+                        [32.0, 90.0, 44.0]
+                    };
+                    [
+                        (base[0] + delta).clamp(0.0, 255.0) as u8,
+                        (base[1] + delta).clamp(0.0, 255.0) as u8,
+                        (base[2] + delta).clamp(0.0, 255.0) as u8,
+                        255,
+                    ]
+                } else {
+                    [255, 255, 255, 255]
+                }
+            }),
+        };
+        let opts = TraceOptions {
+            mode: TraceMode::Layered,
+            colors: 2,
+            width_mm: 40.0,
+            ..TraceOptions::default()
+        };
+        let untextured = trace_with_texture(&purified, None, &opts).unwrap();
+        assert!(
+            untextured.svg.contains("_satin_"),
+            "without conflicting texture, sleek stripe should emit 2-rail satin: {}",
+            untextured.svg
+        );
+        let textured = trace_with_texture(&purified, Some(&horiz_tex), &opts).unwrap();
+        assert!(textured.texture_guided);
+        assert!(
+            !textured.svg.contains("layer_0_satin_"),
+            "cross-grain 90° satin must be skipped when raw texture runs horizontally (0°): {}",
+            textured.svg
+        );
+        assert!(
+            textured.svg.contains("layer_0_fill_a=0_"),
+            "skipped cross-grain satin should emit 0° texture-angled feathered fill: {}",
+            textured.svg
+        );
     }
 }

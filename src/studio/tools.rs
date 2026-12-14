@@ -398,6 +398,7 @@ pub fn tool_specs() -> Value {
                     "angle": { "type": ["number", "null"], "description": "Fill row direction in degrees (0 = horizontal, 90 = vertical)." },
                     "spacing_mm": { "type": ["number", "null"], "description": "Fill/contour row spacing, satin zigzag spacing, or blanket prong spacing." },
                     "length_mm": { "type": ["number", "null"], "description": "Max stitch length for fill and run." },
+                    "feather_mm": { "type": ["number", "null"], "description": "Feathered/jagged edge depth on tatami fills (0 to 8 mm, 0 = crisp edge) for soft painterly blends." },
                     "pull_mm": { "type": ["number", "null"], "description": "Pull compensation per side." },
                     "width_mm": { "type": ["number", "null"], "description": "Satin width (strokes and borders), appliqué cover width, or blanket prong length." },
                     "split_mm": { "type": ["number", "null"], "description": "Satin auto-split: split stitches longer than this (0 = off; default 7)." },
@@ -762,6 +763,9 @@ pub fn tool_specs() -> Value {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "Absolute path of the image." },
+                    "mode": { "type": "string", "enum": ["preview", "regions", "directional", "contour", "layered", "streamline"], "description": "Digitizing trace mode. Default preview." },
+                    "cleanup": { "type": "string", "enum": ["preserve_fine", "balanced", "simplify_speckles"], "description": "Contrast-aware speckle cleanup preset for region/layered/streamline/contour modes. Default balanced." },
+                    "texture_path": { "type": "string", "description": "Optional absolute path of a raw textured image to guide stitch orientation while tracing a cleaned blueprint." },
                     "colors": { "type": "integer", "description": "Thread colors, 2–10. Default: found automatically." },
                     "width_mm": { "type": "number", "description": "Width of the whole image, mm (the traced shapes are narrower when a white margin is left out). Default: 80% of the hoop." },
                     "x_mm": { "type": "number", "description": "Center x (mm from hoop center). Default 0." },
@@ -2735,6 +2739,33 @@ impl Studio {
             width_mm: num("width_mm").unwrap_or_else(|| (hw * 0.8).min(hh * 0.8 / aspect)),
             ..Default::default()
         };
+        if let Some(m) = args.get("mode").and_then(Value::as_str) {
+            o.mode = match m {
+                "preview" => zigzag::trace::TraceMode::Preview,
+                "regions" => zigzag::trace::TraceMode::Regions,
+                "directional" => zigzag::trace::TraceMode::Directional,
+                "contour" => zigzag::trace::TraceMode::Contour,
+                "layered" => zigzag::trace::TraceMode::Layered,
+                "streamline" => zigzag::trace::TraceMode::Streamline,
+                other => return Err(format!("unknown trace mode '{other}'")),
+            };
+        }
+        if let Some(c) = args.get("cleanup").and_then(Value::as_str) {
+            o.cleanup = zigzag::trace::CleanupLevel::from_str_loose(c)
+                .ok_or_else(|| format!("unknown cleanup level '{c}'"))?;
+        }
+        let texture_img = match args.get("texture_path").and_then(Value::as_str) {
+            Some(tp) if !tp.trim().is_empty() => {
+                let p = PathBuf::from(tp);
+                if !p.is_absolute() {
+                    return Err("texture_path must be absolute".into());
+                }
+                let tb = std::fs::read(&p)
+                    .map_err(|e| format!("couldn't read {}: {e}", p.display()))?;
+                Some(zigzag::trace::Image::decode(&tb).map_err(|e| format!("{e:#}"))?)
+            }
+            _ => None,
+        };
         if let Some(n) = args.get("colors").and_then(Value::as_u64) {
             if !(2..=10).contains(&n) {
                 return Err("colors must be 2–10 (or leave it out to find them)".into());
@@ -2791,7 +2822,8 @@ impl Studio {
         let threads_before: Vec<[u8; 3]> = self.doc.threads().into_iter().map(|t| t.0).collect();
         // (The plan is up to date when a call begins.)
         let trims_before = self.design.trim_count();
-        let t = zigzag::trace::trace(&image, &o).map_err(|e| format!("{e:#}"))?;
+        let t = zigzag::trace::trace_with_texture(&image, texture_img.as_ref(), &o)
+            .map_err(|e| format!("{e:#}"))?;
         let replace = args
             .get("replace")
             .and_then(Value::as_bool)
@@ -3727,6 +3759,9 @@ impl Studio {
         }
         if let Some(v) = num("length_mm")? {
             p.len = v.map(|x| x.clamp(0.5, 10.0));
+        }
+        if let Some(v) = num("feather_mm")? {
+            p.feather = v.map(|x| x.clamp(0.0, 8.0)).filter(|&x| x > 0.0);
         }
         if let Some(v) = num("pull_mm")? {
             p.pull = v.map(|x| x.clamp(0.0, 1.0));

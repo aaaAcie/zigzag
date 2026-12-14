@@ -577,7 +577,9 @@ fn paired_ports(
             if a == b || !movable(a) || !movable(b) {
                 continue;
             }
-            let (Some(source), Some(target)) = (&best.fill_routes[a], &best.fill_routes[b]) else {
+            let (Some(Some(source)), Some(Some(target))) =
+                (best.fill_routes.get(a), best.fill_routes.get(b))
+            else {
                 continue;
             };
             let Some(pos) = order.iter().position(|&i| i == b) else {
@@ -857,7 +859,7 @@ fn mode_proposals(
     let mut start = 0;
     while start < order.len() {
         let first = order[start];
-        if !movable(first) || design.fill_routes[first].is_none() {
+        if !movable(first) || design.fill_routes.get(first).and_then(Option::as_ref).is_none() {
             start += 1;
             continue;
         }
@@ -865,7 +867,9 @@ fn mode_proposals(
         let end = (start + 1..order.len())
             .find(|&p| {
                 let i = order[p];
-                shapes[i].color != color || !movable(i) || design.fill_routes[i].is_none()
+                shapes[i].color != color
+                    || !movable(i)
+                    || design.fill_routes.get(i).and_then(Option::as_ref).is_none()
             })
             .unwrap_or(order.len());
         let block = &order[start..end];
@@ -1066,7 +1070,7 @@ fn color_schedule(shapes: &[Shape], order: &[usize], options: &PlanOptions) -> O
                 && p.via.is_none()
                 && p.trim_before != Some(true)
                 && p.trim != Some(true)
-                && p.order.is_none()
+                && (options.allow_reorder_ordered || p.order.is_none())
                 && p.stop != Some(true)
                 && p.colors.is_none()
         })
@@ -1362,7 +1366,7 @@ fn optimize(
             && p.via.is_none()
             && p.colors.as_ref().is_none_or(|c| c.len() < 2)
             && p.trim_before != Some(true)
-            && p.order.is_none()
+            && (options.allow_reorder_ordered || p.order.is_none())
             && p.trim != Some(true)
             && p.stop != Some(true)
             && entries[i].is_some()
@@ -1787,22 +1791,37 @@ fn optimize(
                     && shapes[a].params.end.is_none()
             })
             .collect();
-        for (a, b) in remaining_cuts {
-            let Some((p_a, _p_b, gap)) =
-                closest_boundary_pair(&shapes[a].geometry, &shapes[b].geometry)
-            else {
-                continue;
-            };
-            if gap > options.retrace_limit.max(options.travel_route) {
-                continue;
-            }
-            if best
+        // Screen by true boundary gap first: waist-splitting only eliminates cuts across
+        // short/medium gaps (<= 12 mm), and capping to the 14 tightest pairs avoids O(N^2)
+        // full re-plans on 25–45 mm cross-canvas jumps.
+        let max_cj_gap = options.retrace_limit.max(40.0).min(120.0);
+        let mut cj_pairs: Vec<(usize, usize, P, P, f64)> = remaining_cuts
+            .into_iter()
+            .filter_map(|(a, b)| {
+                let (p_a, p_b, gap) =
+                    closest_boundary_pair(&shapes[a].geometry, &shapes[b].geometry)?;
+                (gap <= max_cj_gap).then_some((a, b, p_a, p_b, gap))
+            })
+            .collect();
+        cj_pairs.sort_by(|x, y| x.4.total_cmp(&y.4));
+        cj_pairs.truncate(14);
+        for (a, b, p_a, p_b, gap) in cj_pairs {
+            let need_exit_a = !best
                 .fill_routes
                 .get(a)
                 .and_then(|r| r.as_ref())
                 .and_then(|r| r.exit)
-                .is_some_and(|ex| ex.dist(p_a) <= 3.0)
-            {
+                .is_some_and(|ex| ex.dist(p_a) <= 3.0);
+            let need_entry_b = matches!(
+                shapes[b].params.kind.unwrap_or(Kind::Fill),
+                Kind::Fill
+            ) && !best
+                .fill_routes
+                .get(b)
+                .and_then(|r| r.as_ref())
+                .and_then(|r| r.entry)
+                .is_some_and(|en| en.dist(p_b) <= 3.0);
+            if !need_exit_a && !need_entry_b {
                 continue;
             }
             let mut cj = trial.clone();
@@ -1813,7 +1832,12 @@ fn optimize(
             if let Some(slot) = cj.fixed_fill_routes.get_mut(b) {
                 *slot = None;
             }
-            cj.closest_join_exits.push((a, p_a));
+            if need_exit_a {
+                cj.closest_join_exits.push((a, p_a));
+            }
+            if need_entry_b {
+                cj.closest_join_entries.push((b, p_b));
+            }
             cj.region_entries = true;
             for idx in [a, b] {
                 if !cj.region_endpoints.contains(&idx) {
@@ -1851,7 +1875,12 @@ fn optimize(
             );
             if accepted {
                 cuts = actual;
-                trial.closest_join_exits.push((a, p_a));
+                if need_exit_a {
+                    trial.closest_join_exits.push((a, p_a));
+                }
+                if need_entry_b {
+                    trial.closest_join_entries.push((b, p_b));
+                }
                 trial.region_entries = true;
                 for idx in [a, b] {
                     if !trial.region_endpoints.contains(&idx) {

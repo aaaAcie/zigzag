@@ -214,8 +214,9 @@ pub(super) fn mat_layered_svg(
     width_mm: f64,
     mapped: &[[u8; 3]],
     rgba: &[u8],
+    texture_rgba: Option<&[u8]>,
     guides: &Guides,
-) -> (String, usize) {
+) -> (String, usize, bool) {
     let w = img.width;
     let h = img.height;
     let px_per_mm = w as f64 / width_mm;
@@ -223,11 +224,12 @@ pub(super) fn mat_layered_svg(
     let base_u = if cfg.base_underlay { 1 } else { 0 };
     let upper_u = if cfg.upper_underlay { 1 } else { 0 };
 
-    let advice = stitching::advise(img, rgba, guides.axis(), mapped, width_mm / w as f64, true);
+    let advice = stitching::advise(img, rgba, None, guides.axis(), mapped, width_mm / w as f64, true);
 
     // 1. Build foreground mask and continuous Structure Tensor orientation field (ETF).
     let fg: Vec<bool> = img.owners.iter().map(Option::is_some).collect();
-    let etf = OrientationField::from_rgba(rgba, &fg, w, h, px_per_mm);
+    let etf = OrientationField::from_rgba_with_texture(rgba, texture_rgba, &fg, w, h, px_per_mm);
+    let textured = etf.has_strong_texture();
 
     // 2. Pick base color (darkest substantial color >= 12% of foreground).
     let total_px: usize = img.regions.iter().map(|r| r.pixel_count).sum();
@@ -551,7 +553,16 @@ pub(super) fn mat_layered_svg(
     let mut stroke_seq = 0usize;
     let min_wide_area = 4.2 * px_per_mm * px_per_mm;
     let min_hole_area = 3.8 * px_per_mm * px_per_mm;
-    let simp_tol = (0.38 * px_per_mm).min(1.8);
+    let simp_tol = (if textured { 0.45 } else { 0.38 } * px_per_mm).min(if textured {
+        2.2
+    } else {
+        1.8
+    });
+    let upper_len = if textured {
+        cfg.upper_len.max(4.8)
+    } else {
+        cfg.upper_len
+    };
 
     for c in upper_colors {
         if absorbed.contains(&c) {
@@ -669,6 +680,7 @@ pub(super) fn mat_layered_svg(
                     if !simplified.is_empty() {
                         part = simplified;
                     }
+                    let poly_tex = etf.polygon_texture_angle(&part);
                     // Check if this organic part qualifies as a sleek, smooth 2-rail Satin ribbon.
                     let satin_rails = if part.len() == 1 {
                         let to_units = 10.0 / px_per_mm;
@@ -696,6 +708,8 @@ pub(super) fn mat_layered_svg(
                                 let mut narrow_cnt = 0usize;
                                 let mut max_ang_step: f64 = 0.0;
                                 let mut prev_ang: Option<f64> = None;
+                                let mut satin_c2 = 0.0f64;
+                                let mut satin_s2 = 0.0f64;
                                 for &(a, b) in &ps {
                                     let w_mm = a.dist(b) / 10.0;
                                     sum_w += w_mm;
@@ -704,8 +718,11 @@ pub(super) fn mat_layered_svg(
                                         narrow_cnt += 1;
                                     }
                                     if w_mm >= 0.8 {
-                                        let ang =
-                                            (b.y - a.y).atan2(b.x - a.x).to_degrees().rem_euclid(180.0);
+                                        let ang_rad = (b.y - a.y).atan2(b.x - a.x);
+                                        let ang = ang_rad.to_degrees().rem_euclid(180.0);
+                                        let (s2, c2) = (2.0 * ang_rad).sin_cos();
+                                        satin_c2 += c2 * w_mm;
+                                        satin_s2 += s2 * w_mm;
                                         if let Some(pa) = prev_ang {
                                             max_ang_step =
                                                 max_ang_step.max(angle_diff_deg(ang, pa));
@@ -713,6 +730,20 @@ pub(super) fn mat_layered_svg(
                                         prev_ang = Some(ang);
                                     }
                                 }
+                                // If strong raw texture exists on this stripe, reject cross-grain
+                                // 2-rail Satin whose stitches would run perpendicular to the real
+                                // thread flow (> 38 deg mismatch); fall back to texture-angled fill.
+                                let satin_aligned_with_tex = if let Some((tex_ang, coh)) = poly_tex
+                                    && coh >= 0.32
+                                    && satin_c2.hypot(satin_s2) > 1e-6
+                                {
+                                    let mean_satin_ang = (0.5
+                                        * satin_s2.atan2(satin_c2).to_degrees())
+                                    .rem_euclid(180.0);
+                                    angle_diff_deg(mean_satin_ang, tex_ang) <= 38.0
+                                } else {
+                                    true
+                                };
                                 let mean_w = sum_w / ps.len() as f64;
                                 let narrow_frac = narrow_cnt as f64 / ps.len() as f64;
                                 let rail_len_mm = 0.5
@@ -720,11 +751,14 @@ pub(super) fn mat_layered_svg(
                                         + crate::geom::polyline_length(&rails.b))
                                     / 10.0;
                                 let aspect = rail_len_mm / mean_w.max(0.1);
-                                if mean_w >= 1.6
+                                if satin_aligned_with_tex
+                                    && mean_w >= 1.6
                                     && mean_w <= 3.8
                                     && max_w <= 4.2
                                     && max_w <= mean_w * 1.55
-                                    && aspect >= 2.8
+                                    // Require true ribbon elongation (>= 3.8x) so compact/oval
+                                    // spots near leaf tips stay uniform Fill like sibling spots.
+                                    && aspect >= 3.8
                                     && narrow_frac <= 0.10
                                     && max_ang_step <= 20.0
                                 {
@@ -763,14 +797,23 @@ pub(super) fn mat_layered_svg(
                         )
                         .unwrap();
                     } else {
-                        // Keep upper stitch angles tightly harmonized with the half-leaf
-                        // base flow (<= 8 deg deviation) so layered colors comb cleanly
-                        // in one unified direction instead of clashing across adjacent blobs.
-                        let etf_ang = etf.angle_for_polygon(&part, fallback_ang);
-                        let angle = if angle_diff_deg(etf_ang, fallback_ang) <= 8.0 {
-                            etf_ang
+                        // When strong local texture coherence is present from the raw source,
+                        // let each upper region/lobe adopt its true local texture angle so
+                        // lobes radiate naturally along the real flow. Otherwise keep upper
+                        // stitch angles tightly harmonized with the half-leaf base flow
+                        // (<= 8 deg deviation) so layered colors comb cleanly in one unified
+                        // direction instead of clashing across adjacent blobs.
+                        let angle = if let Some((tex_ang, coh)) = poly_tex
+                            && coh >= 0.30
+                        {
+                            ((tex_ang / 5.0).round() * 5.0).rem_euclid(180.0)
                         } else {
-                            fallback_ang
+                            let etf_ang = etf.angle_for_polygon(&part, fallback_ang);
+                            if angle_diff_deg(etf_ang, fallback_ang) <= 8.0 {
+                                etf_ang
+                            } else {
+                                fallback_ang
+                            }
                         };
                         let mut d = String::new();
                         for ring in &part {
@@ -779,7 +822,7 @@ pub(super) fn mat_layered_svg(
                         writeln!(
                             out,
                             "<path id=\"layer_{layer_seq}_fill_a={angle:.0}_s={spacing:.2}_l={:.1}_pc={:.2}_u={upper_u}_feather={:.1}_t={r:02x}{g:02x}{b:02x}\" fill=\"#{r:02x}{g:02x}{b:02x}\" fill-rule=\"evenodd\" d=\"{d}\"/>",
-                            cfg.upper_len, cfg.upper_pull, cfg.upper_feather
+                            upper_len, cfg.upper_pull, cfg.upper_feather
                         )
                         .unwrap();
                     }
@@ -1213,5 +1256,6 @@ pub(super) fn mat_layered_svg(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width_mm:.2}mm\" height=\"{h_mm:.2}mm\" viewBox=\"0 0 {w} {h}\" data-zigzag=\"fabric=standard overlaps=0 hat=0 hoop=0\">\n{out}</svg>\n"
         ),
         lines,
+        textured,
     )
 }

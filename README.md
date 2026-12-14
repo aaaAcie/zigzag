@@ -129,6 +129,9 @@ zigzag/
   src/stitch/stroke.rs    running / triple-run stitch
   src/boolean.rs          polygon booleans and offsets (i_overlay)
   src/design.rs           planner: overlap removal, cap order, routing, trims
+  src/design/             multi-tier zero-trim router (section_graph, region_tour, sewn_graph, satin_corridor, edge_walk, postman_probe)
+  src/craft/              Master Digitizer Agent engine (playbook, inspect, ops, route, pipeline, llm)
+  src/server.rs           native HTTP backend for Simple AI Studio & Pro Web Editor (`zigzag serve`)
   src/route.rs            travel out of sight: a way through fills and under what covers
   src/checks.rs           digitizing checks (sizes, widths, lettering, hoop, travel in sight)
   src/machine/profile.rs  machine profiles: hoops and file format, built in (profiles.json) or your own
@@ -543,6 +546,8 @@ Checked against Wilcom Hatch's core feature set:
 | Production worksheet | ✓ (HTML) |
 | Auto-digitize bitmaps | ✓ (Image Trace: flat logos, posterized photos, centre lines) |
 | Built-in embroidery fonts, monogramming, multi-hooping, motif/pattern fills, 3D foam | not yet |
+
+- **Zero-trim routing & embroidery craft notes:** see [TRIM_OPTIMIZATION.md](TRIM_OPTIMIZATION.md) for a full breakdown of the multi-tier trim planner (`guarded_fill_graph`, `region_tour`, `sewn_graph`, `satin_corridor`, `edge_walk`, patch-first underpathing) and upcoming optimization ideas.
 
 ## Status
 

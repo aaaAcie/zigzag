@@ -126,6 +126,67 @@ enum Cmd {
         #[arg(long, global = true, default_value_t = 10)]
         scan: u64,
     },
+    /// Serve the Web editor locally with native Rust tracing, planning, export and disk library.
+    Serve {
+        #[arg(long, default_value = "127.0.0.1")]
+        bind: String,
+        #[arg(short, long, default_value_t = 8080)]
+        port: u16,
+        #[arg(long)]
+        web_dir: Option<PathBuf>,
+    },
+    /// End-to-end Master Digitizer Agent: target image -> conditional purification ->
+    /// object-level stitch planning -> multi-round visual/density/trim refinement -> embroidery files.
+    AutoDigitize {
+        /// Target reference artwork or photo (PNG, JPG, WebP, etc.).
+        input: PathBuf,
+        /// Output file(s): .pes .dst .exp .jef .vp3 .emb .html, or .svg (editable stitch-plan SVG).
+        #[arg(short, long = "out", required = true)]
+        out: Vec<PathBuf>,
+        /// Target artwork width in mm (defaults to 80% of hoop).
+        #[arg(long)]
+        width: Option<f64>,
+        /// Hoop size WIDTHxHEIGHT in mm (default 100x100).
+        #[arg(long, value_parser = parse_hoop, default_value = "100x100")]
+        hoop: (f64, f64),
+        /// Fabric preset (standard, thin-cap, structured-cap, knit).
+        #[arg(long, default_value = "standard")]
+        fabric: String,
+        /// Optional machine profile id (see `zigzag machines`).
+        #[arg(long)]
+        machine: Option<String>,
+        /// Optimize for commercial multi-needle machines (allow splitting a covering
+        /// color block when it saves >= 4 trims per extra needle switch).
+        #[arg(long)]
+        multi_needle: bool,
+        /// Max LLM craft refinement rounds (1..=3).
+        #[arg(long, default_value_t = 2)]
+        rounds: usize,
+        /// Purification policy: auto (default), skip, or force.
+        #[arg(long, default_value = "auto")]
+        purify: String,
+        /// Optional extra craft notes for the Master Digitizer Agent.
+        #[arg(long, default_value = "")]
+        notes: String,
+        /// Write final stitch preview PNG.
+        #[arg(long)]
+        preview: Option<PathBuf>,
+        /// Write baseline (pre-refinement) stitch preview PNG for A/B comparison.
+        #[arg(long)]
+        baseline_preview: Option<PathBuf>,
+        /// Write density + trim hotspot overlay PNG.
+        #[arg(long)]
+        density_preview: Option<PathBuf>,
+        /// Write full JSON craft report (intake, baseline vs final metrics, per-round decisions).
+        #[arg(long)]
+        report: Option<PathBuf>,
+        /// Override OpenAI-compatible proxy base URL (default http://127.0.0.1:8317).
+        #[arg(long)]
+        base_url: Option<String>,
+        /// Override vision chat model (default gpt-6.1-sol).
+        #[arg(long)]
+        chat_model: Option<String>,
+    },
 }
 
 /// Override settings saved in the file.
@@ -551,6 +612,116 @@ fn main() -> Result<()> {
                 }
                 print!("{}", capture::listing(&msgs, all));
             }
+        }
+        Cmd::Serve {
+            bind,
+            port,
+            web_dir,
+        } => {
+            zigzag::server::serve(&bind, port, web_dir)?;
+        }
+        Cmd::AutoDigitize {
+            input,
+            out,
+            width,
+            hoop,
+            fabric,
+            machine,
+            multi_needle,
+            rounds,
+            purify,
+            notes,
+            preview,
+            baseline_preview,
+            density_preview,
+            report,
+            base_url,
+            chat_model,
+        } => {
+            let raw_bytes = std::fs::read(&input)
+                .with_context(|| format!("failed to read {}", input.display()))?;
+            let mime = match input
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .as_deref()
+            {
+                Some("jpg") | Some("jpeg") => "image/jpeg",
+                Some("webp") => "image/webp",
+                Some("gif") => "image/gif",
+                _ => "image/png",
+            }
+            .to_string();
+            let name = input
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "design".to_string());
+            let purify_override = match purify.trim().to_ascii_lowercase().as_str() {
+                "skip" | "none" => zigzag::craft::PurifyOverride::Skip,
+                "force" => zigzag::craft::PurifyOverride::Force,
+                _ => zigzag::craft::PurifyOverride::Auto,
+            };
+            let mut ai = zigzag::craft::AiConfig::default();
+            if let Some(u) = base_url.filter(|s| !s.trim().is_empty()) {
+                ai.base_url = u.trim_end_matches('/').to_string();
+            }
+            if let Some(m) = chat_model.filter(|s| !s.trim().is_empty()) {
+                ai.chat_model = m;
+            }
+            let machine_class = if multi_needle {
+                zigzag::craft::MachineClass::MultiNeedle
+            } else {
+                zigzag::craft::MachineClass::infer_from_machine_id(machine.as_deref())
+            };
+            let req = zigzag::craft::AutoDigitizeRequest {
+                raw_bytes,
+                mime,
+                name,
+                width_mm: width,
+                hoop,
+                fabric,
+                machine,
+                machine_class,
+                max_rounds: rounds.clamp(1, 3),
+                purify_override,
+                user_notes: notes,
+                ai,
+                ..Default::default()
+            };
+            let res = zigzag::craft::auto_digitize(&req, |ev| {
+                eprintln!("[{}/{}] {} — {}", ev.step, ev.total_steps, ev.title_zh, ev.detail_zh);
+            })?;
+            for path in &out {
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if ext == "svg" {
+                    std::fs::write(path, &res.svg)?;
+                    eprintln!("wrote editable SVG {}", path.display());
+                } else {
+                    write_output(&res.doc, &res.design, path, res.doc.settings.hoop)?;
+                }
+            }
+            if let Some(p) = preview {
+                std::fs::write(&p, &res.final_preview_png)?;
+                eprintln!("wrote preview {}", p.display());
+            }
+            if let Some(p) = baseline_preview {
+                std::fs::write(&p, &res.baseline_preview_png)?;
+                eprintln!("wrote baseline preview {}", p.display());
+            }
+            if let Some(p) = density_preview {
+                std::fs::write(&p, &res.density_preview_png)?;
+                eprintln!("wrote density/cuts diagnostic {}", p.display());
+            }
+            if let Some(p) = report {
+                let text = serde_json::to_string_pretty(&res.report_json())?;
+                std::fs::write(&p, text)?;
+                eprintln!("wrote craft report {}", p.display());
+            }
+            eprintln!("\n{}", res.summary_zh);
         }
     }
     Ok(())

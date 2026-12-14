@@ -463,11 +463,25 @@ pub struct PlanOptions {
     /// Try a different underpath at remaining breaks in these fills.
     #[doc(hidden)]
     pub search_fill_detours: Vec<usize>,
+    /// Wilcom Closest Join waist-entry targets `(shape_index, target_point)`
+    /// allowing fills to enter at an interior side point via a buried spine.
+    #[doc(hidden)]
+    pub closest_join_entries: Vec<(usize, P)>,
     /// Wilcom Closest Join waist-exit targets `(shape_index, target_point)`
     /// allowing fills to split into two halves meeting at an interior side
     /// point closest to the next same-color object.
     #[doc(hidden)]
     pub closest_join_exits: Vec<(usize, P)>,
+    /// Allow `region_tour` to optimize shapes even when they carry an automatic
+    /// SVG `o=N` order token (set by automated color grouping / craft pipelines).
+    #[doc(hidden)]
+    pub allow_reorder_ordered: bool,
+    /// Optional dynamic angle-routing window (degrees, e.g. `25.0`): allows
+    /// `fill_runs` to nudge a fragmented concave fill's stitch angle within
+    /// `±window` even when an explicit angle is set, ONLY if it strictly reduces
+    /// scanline section splits.
+    #[doc(hidden)]
+    pub angle_route_window_deg: f64,
     /// Tier-2 Satin Auto-Branching: `(shape_index, target_point)` entry/exit
     /// targets along open satin columns (covers L/Y return-to-start as well as
     /// mid-column `T` / `工` junctions — buried single center-run + pure
@@ -519,7 +533,10 @@ impl Default for PlanOptions {
             fill_from_far_end: Vec::new(),
             defer_blocking_rows: Vec::new(),
             search_fill_detours: Vec::new(),
+            closest_join_entries: Vec::new(),
             closest_join_exits: Vec::new(),
+            allow_reorder_ordered: false,
+            angle_route_window_deg: 0.0,
             satin_entry_targets: Vec::new(),
             satin_exit_targets: Vec::new(),
             fill_edge_walk_internal: Vec::new(),
@@ -1920,6 +1937,7 @@ fn fill_runs(
     rule: FillRule,
     shape: &Shape,
     opt: &PlanOptions,
+    entry_target: Option<P>,
     exit_target: Option<P>,
 ) -> Vec<Vec<Piece>> {
     let p = &shape.params;
@@ -1956,6 +1974,7 @@ fn fill_runs(
             min_stitch: opt.min_stitch,
             origin: shape.origin,
             pattern: None,
+            entry_target: None,
             exit_target: None,
             feather: 0.0,
         };
@@ -1979,26 +1998,46 @@ fn fill_runs(
         min_stitch: opt.min_stitch,
         origin: shape.origin,
         pattern: top_pattern,
+        entry_target,
         exit_target,
         feather: mm(p.fill_feather()),
     };
     let mut rows = tatami(rings, rule, &top);
-    if opt.fill_graph_objects.contains(&shape.id)
-        && p.angle.is_none()
+    let can_nudge_angle = opt.fill_graph_objects.contains(&shape.id)
         && top.pattern.is_none()
         && !opt.hat_order
-        && (3..=96).contains(&rows.len())
-    {
-        for degrees in [-15_f64, -7.5, 7.5, 15.0] {
+        && !opt.region_entries
+        && (p.angle.is_none() || opt.angle_route_window_deg > 0.0)
+        && (2..=96).contains(&rows.len());
+    if can_nudge_angle {
+        let offsets: &[f64] = if p.angle.is_none() {
+            &[-15_f64, -7.5, 7.5, 15.0]
+        } else {
+            &[-22.0, -11.0, 11.0, 22.0]
+        };
+        let cap = if p.angle.is_none() {
+            15.0
+        } else {
+            opt.angle_route_window_deg.clamp(0.0, 45.0)
+        };
+        let orig_stitches: usize = rows.iter().map(Vec::len).sum();
+        for &degrees in offsets {
+            if degrees.abs() > cap + 1e-6 {
+                continue;
+            }
             let mut trial = top.clone();
             trial.angle += degrees.to_radians();
             let candidate = tatami(rings, rule, &trial);
-            if !candidate.is_empty()
-                && candidate.len() + 1 < rows.len()
-                && candidate.iter().map(Vec::len).sum::<usize>() * 20
-                    >= rows.iter().map(Vec::len).sum::<usize>() * 19
+            let improves = !candidate.is_empty()
+                && (candidate.len() + 1 < rows.len()
+                    || (candidate.len() == 1 && rows.len() >= 2));
+            if improves
+                && candidate.iter().map(Vec::len).sum::<usize>() * 20 >= orig_stitches * 19
             {
                 rows = candidate;
+                if rows.len() == 1 {
+                    break;
+                }
             }
         }
     }
@@ -2097,7 +2136,7 @@ fn satin_pieces_strip(
             }
             Err((comp, why)) => {
                 notes.push(format!("Part of this shape {why}; it's filled instead."));
-                fallback.extend(fill_runs(&comp, FillRule::EvenOdd, shape, opt, None));
+                fallback.extend(fill_runs(&comp, FillRule::EvenOdd, shape, opt, None, None));
                 tops.push(fallback.len() - 1);
             }
         }
@@ -2197,6 +2236,7 @@ fn contour_runs(
                 min_stitch: opt.min_stitch,
                 origin: shape.origin,
                 pattern: None,
+                entry_target: None,
                 exit_target: None,
                 feather: 0.0,
             },
@@ -2252,6 +2292,7 @@ fn contour_runs(
                 min_stitch: opt.min_stitch,
                 origin: shape.origin,
                 pattern: None,
+                entry_target: None,
                 exit_target: None,
                 feather: 0.0,
             },
@@ -2684,6 +2725,7 @@ fn shape_runs_guarded(
     shape: &Shape,
     geometry: &Geometry,
     opt: &PlanOptions,
+    entry_target: Option<P>,
     exit_target: Option<P>,
     satin_entry: Option<P>,
     satin_exit: Option<P>,
@@ -2695,6 +2737,7 @@ fn shape_runs_guarded(
             shape,
             geometry,
             opt,
+            entry_target,
             exit_target,
             satin_entry,
             satin_exit,
@@ -2738,6 +2781,7 @@ fn shape_runs(
     shape: &Shape,
     geometry: &Geometry,
     opt: &PlanOptions,
+    entry_target: Option<P>,
     exit_target: Option<P>,
     satin_entry: Option<P>,
     satin_exit: Option<P>,
@@ -2759,7 +2803,7 @@ fn shape_runs(
                 ));
             }
             ShapeRuns::new(
-                fill_runs(rings, *rule, shape, opt, exit_target),
+                fill_runs(rings, *rule, shape, opt, entry_target, exit_target),
                 Some((rings.clone(), *rule)),
             )
         }
@@ -2773,7 +2817,7 @@ fn shape_runs(
                         .to_string(),
                 );
                 return ShapeRuns::new(
-                    fill_runs(rings, *rule, shape, opt, exit_target),
+                    fill_runs(rings, *rule, shape, opt, entry_target, exit_target),
                     Some((rings.clone(), *rule)),
                 );
             };
@@ -2798,7 +2842,7 @@ fn shape_runs(
                 contour_runs(rings, *rule, shape, opt)
             };
             if groups.iter().all(Vec::is_empty) {
-                groups = fill_runs(rings, *rule, shape, opt, exit_target);
+                groups = fill_runs(rings, *rule, shape, opt, entry_target, exit_target);
             }
             ShapeRuns::new(groups, Some((rings.clone(), *rule)))
         }
@@ -4044,7 +4088,10 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
             fill_from_far_end: Vec::new(),
             defer_blocking_rows: Vec::new(),
             search_fill_detours: Vec::new(),
+            closest_join_entries: Vec::new(),
             closest_join_exits: Vec::new(),
+            allow_reorder_ordered: false,
+            angle_route_window_deg: 0.0,
             satin_entry_targets: Vec::new(),
             satin_exit_targets: Vec::new(),
             fill_edge_walk_internal: Vec::new(),
@@ -4188,6 +4235,11 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
             .params
             .start
             .and_then(|t| outline_at(&shape.geometry, t));
+        let closest_entry = opt
+            .closest_join_entries
+            .iter()
+            .rev()
+            .find_map(|&(idx, p)| (idx == si).then_some(p));
         let closest_exit = opt
             .closest_join_exits
             .iter()
@@ -4239,13 +4291,16 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
             // meander's seed from the uid.
             shape.color.hash(&mut h);
             shape.uid.hash(&mut h);
-            if let Some(p) = closest_exit {
-                1u8.hash(&mut h);
-                p.x.to_bits().hash(&mut h);
-                p.y.to_bits().hash(&mut h);
-            } else {
-                0u8.hash(&mut h);
+            for pt in [closest_entry, closest_exit] {
+                if let Some(p) = pt {
+                    1u8.hash(&mut h);
+                    p.x.to_bits().hash(&mut h);
+                    p.y.to_bits().hash(&mut h);
+                } else {
+                    0u8.hash(&mut h);
+                }
             }
+            opt.angle_route_window_deg.to_bits().hash(&mut h);
             let satin_entry = opt
                 .satin_entry_targets
                 .iter()
@@ -4287,6 +4342,7 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                     shape,
                     shape_geometry,
                     opt,
+                    closest_entry,
                     closest_exit,
                     satin_entry,
                     satin_exit,
@@ -4415,6 +4471,11 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
         let endpoint_cost = |next_pos: usize| {
             let j = order[next_pos];
             let next = &shapes[j];
+            let next_entry = opt
+                .closest_join_entries
+                .iter()
+                .rev()
+                .find_map(|&(idx, p)| (idx == j).then_some(p));
             let next_exit = opt
                 .closest_join_exits
                 .iter()
@@ -4434,6 +4495,7 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                 next,
                 &geometry[j],
                 opt,
+                next_entry,
                 next_exit,
                 next_satin_entry,
                 next_satin_exit,

@@ -1281,10 +1281,11 @@ impl Studio {
         let mut opts = t.opts.clone();
         opts.threads = if t.use_threads { threads } else { Vec::new() };
         let image = t.image.clone();
+        let raw_texture = t.ai_cleaned.then(|| t.raw_image.clone());
         let (tx, rx) = channel();
         let repaint = ctx.clone();
         std::thread::spawn(move || {
-            let r = zigzag::trace::trace(&image, &opts)
+            let r = zigzag::trace::trace_with_texture(&image, raw_texture.as_deref(), &opts)
                 .map_err(|e| format!("{e:#}"))
                 .and_then(|t| {
                     let img = rasterize(&t.svg, PREVIEW).ok_or("couldn't draw the preview")?;
@@ -1387,10 +1388,12 @@ impl Studio {
             Vec::new()
         };
         let image = src.image.clone();
+        let raw_texture = src.ai_cleaned.then(|| src.raw_image.clone());
         let (tx, rx) = channel();
         let repaint = ctx.clone();
         std::thread::spawn(move || {
-            let r = zigzag::trace::trace(&image, &run_opts).map_err(|e| format!("{e:#}"));
+            let r = zigzag::trace::trace_with_texture(&image, raw_texture.as_deref(), &run_opts)
+                .map_err(|e| format!("{e:#}"));
             let _ = tx.send(r);
             repaint.request_repaint();
         });

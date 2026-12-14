@@ -7,6 +7,7 @@ pub(super) struct Advice {
     pub regions: Vec<Params>,
     pub axis: Option<AxisStitch>,
     pub borders: Vec<contours::Border>,
+    pub texture_guided: bool,
 }
 
 pub(super) struct AxisStitch {
@@ -44,12 +45,35 @@ impl RegionStats {
 pub(super) fn advise(
     image: &DigitizedImage,
     rgba: &[u8],
+    texture_rgba: Option<&[u8]>,
     axis: Option<&[[f64; 2]]>,
     mapped: &[[u8; 3]],
     mm: f64,
     contour: bool,
 ) -> Advice {
     let (w, h) = image.size();
+    let fg: Vec<bool> = image.owners.iter().map(Option::is_some).collect();
+    let tex_etf = texture_rgba.map(|tex| {
+        super::field::OrientationField::from_rgba_with_texture(
+            rgba,
+            Some(tex),
+            &fg,
+            w,
+            h,
+            (1.0 / mm).max(0.1),
+        )
+    });
+    let texture_guided = tex_etf
+        .as_ref()
+        .is_some_and(super::field::OrientationField::has_strong_texture);
+    let region_tex_angles = if texture_guided {
+        tex_etf
+            .as_ref()
+            .map(|etf| etf.region_texture_angles(&image.owners, image.regions().len()))
+    } else {
+        None
+    };
+
     let mut stats: Vec<_> = image
         .regions()
         .iter()
@@ -69,7 +93,8 @@ pub(super) fn advise(
     }
 
     let step = (w.min(h) / 110).max(2);
-    for sample in guides::directions(image, rgba, step) {
+    let dir_rgba = texture_rgba.unwrap_or(rgba);
+    for sample in guides::directions(image, dir_rgba, step) {
         if let Some(region) = image.region_at(sample.x, sample.y) {
             let s = &mut stats[region.id.0];
             let (sin, cos) = (2.0 * sample.radians).sin_cos();
@@ -184,7 +209,12 @@ pub(super) fn advise(
                     ..Params::default()
                 };
             }
-            let angle = if let Some((p0, ux, uy, left_angle, right_angle)) = axis_frame {
+            let angle = if let Some(Some((tex_ang, coh))) =
+                region_tex_angles.as_ref().and_then(|v| v.get(idx))
+                && *coh >= 0.30
+            {
+                Some(((tex_ang / 5.0).round() * 5.0).rem_euclid(180.0))
+            } else if let Some((p0, ux, uy, left_angle, right_angle)) = axis_frame {
                 let cx = s.x / region.pixel_count.max(1) as f64;
                 let cy = s.y / region.pixel_count.max(1) as f64;
                 // Cross product with downward axis vector: > 0 is left side (smaller x).
@@ -224,6 +254,7 @@ pub(super) fn advise(
         regions,
         axis,
         borders,
+        texture_guided,
     }
 }
 
@@ -373,7 +404,7 @@ mod tests {
             }
         }
         let image = DigitizedImage::from_labels(w, h, &labels, &colors).unwrap();
-        let plan = advise(&image, &rgba, None, &colors, 0.20, false);
+        let plan = advise(&image, &rgba, None, None, &colors, 0.20, false);
         assert_eq!(plan.regions[0].angle, Some(135.0));
         assert_eq!(plan.regions[1].angle, Some(45.0));
     }

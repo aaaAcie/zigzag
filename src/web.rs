@@ -7,7 +7,7 @@ use crate::geom::{FillRule, P, translation};
 use crate::machine::profile::{builtin, same_hoop};
 use crate::params::{FABRICS, Fabric, Kind, MIN_LEN, MIN_SPACING};
 use crate::svg::{Geometry, Part, shapes_bounds};
-use crate::trace::{CleanupLevel, TraceMode, TraceOptions, trace_bytes};
+use crate::trace::{CleanupLevel, TraceMode, TraceOptions, trace_bytes_with_texture};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::fmt::Write;
@@ -15,10 +15,25 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 pub fn trace_image(bytes: &[u8], options_json: &str) -> Result<String, JsError> {
-    trace_image_inner(bytes, options_json).map_err(|error| JsError::new(&format!("{error:#}")))
+    trace_image_inner(bytes, None, options_json)
+        .map_err(|error| JsError::new(&format!("{error:#}")))
 }
 
-fn trace_image_inner(bytes: &[u8], options_json: &str) -> Result<String> {
+#[wasm_bindgen]
+pub fn trace_image_with_texture(
+    bytes: &[u8],
+    texture_bytes: Option<Vec<u8>>,
+    options_json: &str,
+) -> Result<String, JsError> {
+    trace_image_inner(bytes, texture_bytes.as_deref(), options_json)
+        .map_err(|error| JsError::new(&format!("{error:#}")))
+}
+
+fn trace_image_inner(
+    bytes: &[u8],
+    texture_bytes: Option<&[u8]>,
+    options_json: &str,
+) -> Result<String> {
     let raw: Value = if options_json.trim().is_empty() {
         json!({})
     } else {
@@ -74,13 +89,14 @@ fn trace_image_inner(bytes: &[u8], options_json: &str) -> Result<String> {
         opts.line_width_mm = lw.clamp(0.3, 5.0);
     }
 
-    let traced = trace_bytes(bytes, &opts)?;
+    let traced = trace_bytes_with_texture(bytes, texture_bytes, &opts)?;
     Ok(json!({
         "svg": traced.svg,
         "colors": traced.colors,
         "shapes": traced.shapes,
         "lines": traced.lines,
         "method": traced.method,
+        "textureGuided": traced.texture_guided,
     })
     .to_string())
 }

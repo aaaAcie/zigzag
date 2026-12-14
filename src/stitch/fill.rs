@@ -39,6 +39,12 @@ pub struct FillParams {
     /// wherever a row crosses one of this motif's lines, tiled from
     /// `origin` (see [`crate::stitch::motif`]).
     pub pattern: Option<crate::stitch::motif::Motif>,
+    /// Optional Closest Join entry target (in original design coordinates).
+    /// When set, a monotone section whose closest point to `entry_target` lies
+    /// along an interior waist row enters at that waist point, walks a buried
+    /// running-stitch spine under the unsewn first half to its top edge, and
+    /// stitches both halves as one continuous run (Wilcom Two-Pass Entry).
+    pub entry_target: Option<P>,
     /// Optional Closest Join exit target (in original design coordinates).
     /// When set, a monotone section whose closest point to `exit_target` lies
     /// along an interior waist row splits into two halves so the fill meets
@@ -361,7 +367,8 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
         all.sort_unstable_by(f64::total_cmp);
         all
     };
-    let stitch_rows = |rows: &[Row], rev: bool, end_near: Option<P>| -> Polyline {
+    let stitch_rows_rot =
+        |rows: &[Row], rev: bool, start_near: Option<P>, end_near: Option<P>| -> Polyline {
         let mut pts: Polyline = Vec::with_capacity(rows.len() * 4);
         // The order the rows are sewn in: as they come, or in `skip`
         // passes of every `skip`th row, there and back.
@@ -402,6 +409,13 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
             let want_fwd =
                 P::new(last_r.xb, last_r.y).dist(t_rot) <= P::new(last_r.xa, last_r.y).dist(t_rot);
             ((order.len() - 1) % 2 == 0) != want_fwd
+        } else if let Some(s_rot) = start_near
+            && let Some(&first_k) = order.first()
+        {
+            let first_r = &rows[first_k];
+            let want_fwd = P::new(first_r.xa, first_r.y).dist(s_rot)
+                <= P::new(first_r.xb, first_r.y).dist(s_rot);
+            !want_fwd
         } else {
             false
         };
@@ -527,17 +541,103 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
             }
             push(P::new(xe, r.y));
         }
+        pts
+    };
+    let to_world = |mut pts: Polyline| -> Polyline {
         for q in pts.iter_mut() {
             *q = q.rotate(cb, sb) + p.origin;
         }
         pts
     };
+    let stitch_rows = |rows: &[Row], rev: bool, end_near: Option<P>| -> Polyline {
+        to_world(stitch_rows_rot(rows, rev, None, end_near))
+    };
+    let push_subdivided = |pts: &mut Polyline, target: P| {
+        if let Some(&prev) = pts.last() {
+            let d = prev.dist(target);
+            if d < 1e-6 {
+                return;
+            }
+            let n = (d / p.len).ceil() as usize;
+            for i in 1..n {
+                pts.push(prev.lerp(target, i as f64 / n as f64));
+            }
+        }
+        pts.push(target);
+    };
+    // Two-Pass Buried-Spine Entry: enter at interior waist row `m` (closest end
+    // to `e_rot`), run a buried running-stitch spine safely inside `rows[..m]`
+    // up to row 0, then stitch `rows[..m]` (covering the spine) and seamlessly
+    // continue into `rows[m..]` — all as one continuous polyline with zero trims.
+    let stitch_two_pass_entry =
+        |rows: &[Row], m: usize, e_rot: P, end_near: Option<P>| -> Polyline {
+            let skip_local = if p.min_stitch > p.spacing && p.spacing > 0.0 {
+                (p.min_stitch / p.spacing).ceil() as usize
+            } else {
+                1
+            };
+            let rm = &rows[m];
+            let entry_x = if P::new(rm.xa, rm.y).dist(e_rot) <= P::new(rm.xb, rm.y).dist(e_rot) {
+                rm.xa
+            } else {
+                rm.xb
+            };
+            let entry_pt = P::new(entry_x, rm.y);
+            let mut combined: Polyline = Vec::with_capacity(rows.len() * 5);
+            if skip_local % 2 == 0 {
+                // Even-pass fills (e.g. skip=2): `[..m]` reversed starts at row m-1
+                // and finishes back at row m-2, right beside row m — no buried spine needed.
+                let mut first_half_rev: Vec<Row> = rows[..m].to_vec();
+                first_half_rev.reverse();
+                let part1 = stitch_rows_rot(&first_half_rev, false, Some(entry_pt), None);
+                combined.push(entry_pt);
+                for &q in &part1 {
+                    push_subdivided(&mut combined, q);
+                }
+                let p1_last = combined.last().copied().unwrap_or(entry_pt);
+                let part2 = stitch_rows_rot(&rows[m..], false, Some(p1_last), end_near);
+                for &q in &part2 {
+                    push_subdivided(&mut combined, q);
+                }
+                return to_world(combined);
+            }
+            let part1 = stitch_rows_rot(&rows[..m], false, None, None);
+            let Some(&p1_first) = part1.first() else {
+                return stitch_rows(rows, false, end_near);
+            };
+            combined.push(entry_pt);
+            let mut cur_x = entry_x;
+            let min_step = (p.len * 0.65).max(p.min_stitch.max(4.0));
+            for idx in (0..m).rev() {
+                let r = &rows[idx];
+                let w = (r.xb - r.xa).max(0.0);
+                let margin = (w * 0.20).min(4.0);
+                let lo = r.xa + margin;
+                let hi = (r.xb - margin).max(lo);
+                cur_x = cur_x.clamp(lo, hi);
+                let cand = P::new(cur_x, r.y);
+                let last = *combined.last().unwrap();
+                if idx == 0 || last.dist(cand) >= min_step {
+                    push_subdivided(&mut combined, cand);
+                }
+            }
+            push_subdivided(&mut combined, p1_first);
+            combined.extend_from_slice(&part1[1..]);
+            let p1_last = *combined.last().unwrap();
+            let part2 = stitch_rows_rot(&rows[m..], false, Some(p1_last), end_near);
+            if let Some(&p2_first) = part2.first() {
+                push_subdivided(&mut combined, p2_first);
+                combined.extend_from_slice(&part2[1..]);
+            }
+            to_world(combined)
+        };
 
     let skip = if p.min_stitch > p.spacing && p.spacing > 0.0 {
         (p.min_stitch / p.spacing).ceil() as usize
     } else {
         1
     };
+    let entry_rot = p.entry_target.map(|t| (t - p.origin).rotate(c, s));
     let target_rot = p.exit_target.map(|t| (t - p.origin).rotate(c, s));
     let row_dist = |r: &Row, t_rot: P| {
         P::new(r.xa, r.y)
@@ -550,9 +650,7 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
     // Works for both single-pass (`skip == 1`) and multi-pass (`skip >= 2`,
     // e.g. machines with `min_stitch >= 0.4 mm` like Brother M370M/PR).
     let min_half = (skip + 1).max(2);
-    let split_choice: Option<(usize, usize)> = if let Some(t_rot) = target_rot
-        && p.pattern.is_none()
-    {
+    let pick_waist = |sections: &[Vec<Row>], t_rot: P| -> Option<(usize, usize)> {
         let global_end_best = sections
             .iter()
             .filter_map(|rows| {
@@ -573,6 +671,19 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
             .min_by(|a, b| a.2.total_cmp(&b.2))
             .filter(|&(_, _, best_d)| best_d + 3.0 < global_end_best)
             .map(|(si, m, _)| (si, m))
+    };
+    let split_choice: Option<(usize, usize)> = if let Some(t_rot) = target_rot
+        && p.pattern.is_none()
+    {
+        pick_waist(&sections, t_rot)
+    } else {
+        None
+    };
+    let entry_choice: Option<(usize, usize)> = if let Some(e_rot) = entry_rot
+        && p.pattern.is_none()
+        && p.feather <= 0.0
+    {
+        pick_waist(&sections, e_rot)
     } else {
         None
     };
@@ -586,8 +697,23 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
             if skip % 2 == 1 {
                 // Odd-pass fills traverse from index 0 to the far end:
                 // forward on `[..m]` exits at waist `m-1`, reversed on `[m..]`
-                // exits at waist `m`.
-                out.push(stitch_rows(&rows[..m], false, Some(t_rot)));
+                // exits at waist `m`. If `entry_target` also lands cleanly inside
+                // `[..m]`, enter that first half at the entry waist via buried spine!
+                let first_half = if let Some(e_rot) = entry_rot
+                    && p.feather <= 0.0
+                    && m >= min_half * 2 + 1
+                {
+                    let end_best = row_dist(&rows[0], e_rot).min(row_dist(&rows[m - 1], e_rot));
+                    (min_half..=m - min_half)
+                        .map(|me| (me, row_dist(&rows[me], e_rot)))
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                        .filter(|&(_, d)| d + 3.0 < end_best)
+                        .map(|(me, _)| stitch_two_pass_entry(&rows[..m], me, e_rot, Some(t_rot)))
+                        .unwrap_or_else(|| stitch_rows(&rows[..m], false, Some(t_rot)))
+                } else {
+                    stitch_rows(&rows[..m], false, Some(t_rot))
+                };
+                out.push(first_half);
                 out.push(stitch_rows(&rows[m..], true, Some(t_rot)));
             } else {
                 // Even-pass fills (e.g. skip=2 on 0.4 mm min-stitch machines)
@@ -599,6 +725,13 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
                 out.push(stitch_rows(&first_half, false, Some(t_rot)));
                 out.push(stitch_rows(&rows[m..], false, Some(t_rot)));
             }
+            continue;
+        }
+        if let Some((entry_si, m)) = entry_choice
+            && si == entry_si
+            && let Some(e_rot) = entry_rot
+        {
+            out.push(stitch_two_pass_entry(&rows, m, e_rot, None));
             continue;
         }
         out.push(stitch_rows(&rows, false, None));
@@ -631,6 +764,7 @@ mod tests {
             min_stitch: 0.0,
             origin: P::default(),
             pattern: None,
+            entry_target: None,
             exit_target: None,
             feather: 0.0,
         }
@@ -970,6 +1104,46 @@ mod tests {
             "skip=2 second half should exit right at the waist target: last={last2:?}"
         );
     }
+
+    #[test]
+    fn two_pass_entry_enters_at_interior_side_with_single_continuous_run() {
+        let mut p = params();
+        p.spacing = 4.0;
+        let rect = vec![
+            P::new(0.0, 0.0),
+            P::new(60.0, 0.0),
+            P::new(60.0, 100.0),
+            P::new(0.0, 100.0),
+        ];
+        let target = P::new(0.0, 50.0);
+        p.entry_target = Some(target);
+        let secs = tatami(&[rect.clone()], FillRule::NonZero, &p);
+        assert_eq!(secs.len(), 1, "two-pass buried-spine entry stays one continuous run");
+        let first = *secs[0].first().unwrap();
+        assert!(
+            first.dist(target) <= p.spacing,
+            "fill should enter right at the waist target: first={first:?}"
+        );
+        assert!(
+            secs[0].iter().all(|q| q.x >= -1e-6 && q.x <= 60.0 + 1e-6 && q.y >= 0.0 && q.y <= 100.0),
+            "all stitches including buried spine must stay inside the shape"
+        );
+        assert!(
+            secs[0].windows(2).all(|w| w[0].dist(w[1]) <= p.len + 1e-6),
+            "no stitch step may exceed max stitch length"
+        );
+        // Also verify skip=2 alternating passes
+        let mut p_skip2 = p;
+        p_skip2.spacing = 3.8;
+        p_skip2.min_stitch = 4.0;
+        let secs2 = tatami(&[rect], FillRule::NonZero, &p_skip2);
+        assert_eq!(secs2.len(), 1, "skip=2 two-pass entry stays one continuous run");
+        let first2 = *secs2[0].first().unwrap();
+        assert!(
+            first2.dist(target) <= p_skip2.spacing * 2.0,
+            "skip=2 fill should enter right at waist target: first={first2:?}"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -995,6 +1169,7 @@ mod circle_tests {
             min_stitch: 0.0,
             origin: P::default(),
             pattern: None,
+            entry_target: None,
             exit_target: None,
             feather: 0.0,
         };

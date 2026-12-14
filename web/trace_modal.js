@@ -122,20 +122,9 @@ const DIAGNOSE_PROMPT = [
 ].join("\n");
 
 const STYLE_PROMPTS = {
-  auto: [
-    "Edit Image 1 in place into a clean, flat, matte solid-color artwork on a transparent background for machine embroidery digitizing.",
-    "Keep Image 1's exact silhouette, proportions, original colors, and the fine natural boundary shape of every color area 1:1—do not simplify into generic vector clipart and do not add outlines.",
-    "Remove only surface stitch/fabric texture, 3D lighting, glare, gradients, shadows, and noise so each color zone is a clean uniform matte flat color.",
-  ].join(" "),
-  realistic: [
-    "Edit Image 1 in place into a clean, flat, matte multi-tone solid-color artwork on a transparent background for realistic layered or streamline embroidery.",
-    "Keep Image 1's exact silhouette, proportions, native color palette, and delicate organic color-region boundaries 1:1—preserving rich tonal layering without simplifying into clipart or adding outlines.",
-    "Remove only surface stitch/fabric texture, 3D lighting, glare, gradients, shadows, and noise so each tonal layer is a clean uniform matte solid color.",
-  ].join(" "),
-  flat: [
-    "Edit Image 1 in place into an ultra-clean, crisp flat solid-color graphic artwork on a transparent background for machine embroidery digitizing.",
-    "Keep Image 1's exact silhouette, proportions, native colors, and key lines/regions 1:1 using clean smooth edges and uniform matte flat solid colors only—remove all shading, gradients, surface texture, glare, and shadows.",
-  ].join(" "),
+  auto: "Recreate this exact image as a clean flat 2D vector-style illustration on a transparent background. Faithfully preserve the exact silhouette, proportions, outer border, natural original colors, and intricate layered color shapes, while completely removing any physical stitch/fabric texture, 3D relief, lighting, shadows, and tiny stray highlight dots.",
+  realistic: "Recreate this exact image as a detailed flat 2D botanical/editorial illustration with clean solid color fills on a transparent background. Faithfully preserve the exact silhouette, proportions, outer border, rich natural color hierarchy, and intricate organic feathered color shapes, while removing physical stitch/fabric texture, 3D shading, glare, shadows, and tiny stray highlight dots.",
+  flat: "Recreate this exact image as an ultra-clean flat 2D vector graphic on a transparent background. Preserve the exact silhouette, proportions, borders, colors, and clean lines using crisp smooth solid color fills only—removing all shading, gradients, surface texture, glare, and shadows.",
 };
 
 // ── IndexedDB Cleaned Library (`zigzag-cleaned-library`) ──
@@ -187,7 +176,9 @@ export async function lookupCleanedByHash(rawHash) {
   });
 }
 
-export async function saveCleanedToLibrary({stem, rawHash, pngBytes, advice}) {
+const MAX_RAW_LIBRARY_BYTES = 8 * 1024 * 1024;
+
+export async function saveCleanedToLibrary({stem, rawHash, pngBytes, rawBytes, rawMime, advice}) {
   const db = await openLibraryDb();
   const safeStem = (stem || "cleaned").replace(/[\/\\:]/g, "_").replace(/_clean$/i, "");
   const id = `${safeStem}_clean.png`;
@@ -200,6 +191,11 @@ export async function saveCleanedToLibrary({stem, rawHash, pngBytes, advice}) {
     advice: advice || null,
     savedAt: Date.now(),
   };
+  if (rawBytes?.length > 0 && rawBytes.length <= MAX_RAW_LIBRARY_BYTES) {
+    const rawUint8 = rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes);
+    entry.rawBase64 = bytesToBase64(rawUint8);
+    entry.rawMime = rawMime || "image/png";
+  }
   return new Promise((resolve, reject) => {
     const tx = db.transaction(LIB_STORE, "readwrite");
     tx.objectStore(LIB_STORE).put(entry);
@@ -374,15 +370,14 @@ async function cleanImageViaProxy({rawBytes, mime, width, height, style, quality
   const cfg = loadAiConfig();
   const b64Raw = bytesToBase64(rawBytes);
 
-  // Keep the image-edit prompt short, image-anchored, and decoupled from verbose text diagnosis
-  // so gpt-image-2 edits Image 1 in place rather than redrawing generic vector clipart from text.
+  // Keep the image-edit prompt short, image-anchored, and decoupled from verbose text diagnosis.
   const styleRules = STYLE_PROMPTS[style] || STYLE_PROMPTS.auto;
   const note = (userNote || "").trim();
   let prompt;
   if (prevPngBytes) {
     prompt = note
-      ? `Image 1 is the original reference (strict 1:1 anchor for shape, colors, and fine natural boundaries). Image 2 is a previous draft. Edit Image 1 in place to fix Image 2 according to: ${note}. ${styleRules}`
-      : `Image 1 is the original reference (strict 1:1 anchor for shape, colors, and fine natural boundaries). Image 2 is a previous draft with remaining imperfections. Re-edit Image 1 in place into a cleaner, more faithful result while fixing flaws seen in Image 2. ${styleRules}`;
+      ? `Image 1 is the original reference (preserve exact silhouette, outer border, and natural colors 1:1). Image 2 is a previous draft. Redraw from Image 1 to fix Image 2 according to: ${note}. ${styleRules}`
+      : `Image 1 is the original reference (preserve exact silhouette, outer border, and natural colors 1:1). Image 2 is a previous draft with remaining flaws. Redraw cleanly from Image 1 while fixing imperfections seen in Image 2. ${styleRules}`;
   } else {
     prompt = note ? `${styleRules} Additional user instructions: ${note}` : styleRules;
   }
@@ -436,11 +431,13 @@ async function cleanImageViaProxy({rawBytes, mime, width, height, style, quality
 // ── Trace Modal Controller ──
 
 export class TraceModal {
-  constructor({requestTrace, getHoop, onCommit, onOpenLibrary}) {
+  constructor({requestTrace, getHoop, onCommit, onOpenLibrary, isBackendMode, waitForBackend}) {
     this.requestTrace = requestTrace;
     this.getHoop = getHoop;
     this.onCommit = onCommit;
     this.onOpenLibrary = onOpenLibrary;
+    this.isBackendMode = isBackendMode;
+    this.waitForBackend = waitForBackend;
 
     this.dialog = document.getElementById("trace-dialog");
     this.libDialog = document.getElementById("library-dialog");
@@ -579,6 +576,11 @@ export class TraceModal {
       this.state.opts.lines = e.target.checked;
       this.scheduleTrace();
     });
+    byId("trace-use-raw-texture").addEventListener("change", e => {
+      if (!this.state) return;
+      this.state.useRawTexture = e.target.checked;
+      this.scheduleTrace();
+    });
     byId("trace-restore-ai-params").addEventListener("click", () => {
       if (!this.state?.aiAdvice) return;
       applyAdviceToOptions(this.state.aiAdvice, this.state.opts, this.state.opts.mode);
@@ -605,10 +607,17 @@ export class TraceModal {
     byId("trace-ai-save-lib").addEventListener("click", async () => {
       if (!this.state || !this.state.activeBytes) return;
       try {
-        await saveCleanedToLibrary({
+        const distinctRaw = this.state.aiCleaned
+          && this.state.rawBytes
+          && this.state.rawBytes !== this.state.activeBytes
+          ? this.state.rawBytes
+          : null;
+        await this.saveCleanedToLibrary({
           stem: this.state.name,
           rawHash: this.state.rawHash,
           pngBytes: this.state.activeBytes,
+          rawBytes: distinctRaw,
+          rawMime: this.state.mime,
           advice: this.state.aiAdvice,
         });
         this.state.aiConfirmed = true;
@@ -652,6 +661,7 @@ export class TraceModal {
       this.state.cleanedUrl = "";
       this.state.aiError = "";
       this.state.previewTab = "vector";
+      this.syncControls();
       this.renderAiPanel();
       this.renderPreview();
       this.scheduleTrace();
@@ -687,6 +697,79 @@ export class TraceModal {
     byId("library-close").addEventListener("click", () => this.libDialog.close());
   }
 
+  async listLibraryEntries() {
+    await this.waitForBackend?.();
+    if (this.isBackendMode?.()) {
+      const resp = await fetch("/api/library", {cache: "no-store"});
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || data.error) {
+        throw new Error(data.error || `读取提纯库失败（HTTP ${resp.status}）`);
+      }
+      const list = Array.isArray(data?.entries) ? data.entries : [];
+      return list.map(e => ({
+        ...e,
+        id: e.filename || e.id,
+        name: e.stem || (e.filename ? e.filename.replace(/\.png$/i, "") : "cleaned"),
+        previewUrl: e.url,
+        fromServer: true,
+      }));
+    }
+    return listCleanedLibrary();
+  }
+
+  async findLibraryByRawHash(hash) {
+    if (!hash) return null;
+    await this.waitForBackend?.();
+    if (this.isBackendMode?.()) {
+      const entries = await this.listLibraryEntries();
+      return entries.find(e => e.rawHash && e.rawHash === hash) || null;
+    }
+    return lookupCleanedByHash(hash);
+  }
+
+  async saveCleanedToLibrary({stem, rawHash, pngBytes, rawBytes, rawMime, advice}) {
+    await this.waitForBackend?.();
+    if (this.isBackendMode?.()) {
+      const pngUint8 = pngBytes instanceof Uint8Array ? pngBytes : new Uint8Array(pngBytes);
+      const rawUint8 = rawBytes?.length
+        ? (rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes))
+        : null;
+      const resp = await fetch("/api/library", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          stem: stem || "cleaned",
+          rawHash: rawHash || "",
+          cleanedBase64: bytesToBase64(pngUint8),
+          rawBase64: rawUint8 ? bytesToBase64(rawUint8) : null,
+          rawMime: rawUint8 ? (rawMime || "image/png") : null,
+          advice: advice || null,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || data.error) {
+        throw new Error(data.error || `保存提纯底稿失败（HTTP ${resp.status}）`);
+      }
+      return data;
+    }
+    return saveCleanedToLibrary({stem, rawHash, pngBytes, rawBytes, rawMime, advice});
+  }
+
+  async deleteLibraryEntry(id) {
+    await this.waitForBackend?.();
+    if (this.isBackendMode?.()) {
+      const resp = await fetch(`/api/library?name=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || data.error) {
+        throw new Error(data.error || `删除提纯底稿失败（HTTP ${resp.status}）`);
+      }
+      return data;
+    }
+    return deleteCleanedFromLibrary(id);
+  }
+
   async openFromFile(file, {target = "open"} = {}) {
     const buf = await file.arrayBuffer();
     const rawBytes = new Uint8Array(buf);
@@ -696,13 +779,52 @@ export class TraceModal {
   }
 
   async openFromLibraryEntry(entry) {
+    let rawBytes = entry.pngBytes;
+    let mime = "image/png";
+    let initialCleanedBytes = null;
+    if (entry.fromServer) {
+      const cleanedResp = await fetch(entry.url, {cache: "no-store"});
+      if (!cleanedResp.ok) {
+        throw new Error(`无法加载提纯底稿（HTTP ${cleanedResp.status}）`);
+      }
+      const cleanedBytes = new Uint8Array(await cleanedResp.arrayBuffer());
+      rawBytes = cleanedBytes;
+      if (entry.hasRaw && entry.rawUrl) {
+        try {
+          const rawResp = await fetch(entry.rawUrl, {cache: "no-store"});
+          if (rawResp.ok) {
+            const fetchedRaw = new Uint8Array(await rawResp.arrayBuffer());
+            if (fetchedRaw.length > 0) {
+              rawBytes = fetchedRaw;
+              mime = rawResp.headers.get("content-type") || detectMime(entry.rawFile || entry.rawUrl) || "image/png";
+              initialCleanedBytes = cleanedBytes;
+            }
+          }
+        } catch {
+          // Fall back to cleanedBytes directly if raw texture fetch fails.
+        }
+      }
+    } else if (entry.rawBase64) {
+      try {
+        const decoded = base64ToBytes(entry.rawBase64);
+        if (decoded.length > 0) {
+          rawBytes = decoded;
+          mime = entry.rawMime || "image/png";
+          initialCleanedBytes = entry.pngBytes;
+        }
+      } catch {
+        // Legacy or malformed rawBase64 falls back to pngBytes directly.
+      }
+    }
     await this.openImage({
-      rawBytes: entry.pngBytes,
-      mime: "image/png",
-      name: entry.name,
+      rawBytes,
+      mime,
+      name: entry.name || entry.stem || "cleaned",
       filename: entry.filename,
       target: "open",
       fromLibrary: true,
+      initialCleanedBytes,
+      initialUseRawTexture: true,
       initialAdvice: entry.advice || null,
     });
   }
@@ -716,6 +838,7 @@ export class TraceModal {
       target: "replace",
       fromLibrary: traceSource.fromLibrary,
       initialCleanedBytes: traceSource.aiCleaned ? traceSource.activeBytes : null,
+      initialUseRawTexture: traceSource.useRawTexture ?? true,
       initialAdvice: traceSource.aiAdvice || null,
       initialOpts: structuredClone(traceSource.opts),
     });
@@ -729,10 +852,12 @@ export class TraceModal {
     target = "open",
     fromLibrary = false,
     initialCleanedBytes = null,
+    initialUseRawTexture = true,
     initialAdvice = null,
     initialOpts = null,
   }) {
     this.cleanupState();
+    await this.waitForBackend?.();
     const dims = await getImageDimensions(rawBytes, mime);
     const aspect = dims.height / Math.max(1, dims.width);
     const [hw, hh] = this.getHoop();
@@ -756,18 +881,25 @@ export class TraceModal {
         url: this.trackUrl(new Blob([initialCleanedBytes], {type: "image/png"})),
       });
     } else if (!fromLibrary) {
-      const cached = await lookupCleanedByHash(rawHash).catch(() => null);
-      if (cached?.pngBytes?.length) {
-        activeBytes = cached.pngBytes;
+      const cached = await this.findLibraryByRawHash(rawHash).catch(() => null);
+      let cachedPngBytes = cached?.pngBytes;
+      if (cached?.fromServer && cached.url) {
+        const resp = await fetch(cached.url, {cache: "no-store"}).catch(() => null);
+        if (resp?.ok) {
+          cachedPngBytes = new Uint8Array(await resp.arrayBuffer());
+        }
+      }
+      if (cachedPngBytes?.length) {
+        activeBytes = cachedPngBytes;
         aiCleaned = true;
         aiConfirmed = true;
         aiReused = true;
         aiAdvice = cached.advice || aiAdvice;
         aiVersions.push({
           label: "v1 · 提纯库缓存",
-          pngBytes: cached.pngBytes,
+          pngBytes: cachedPngBytes,
           advice: aiAdvice,
-          url: this.trackUrl(new Blob([cached.pngBytes], {type: "image/png"})),
+          url: this.trackUrl(new Blob([cachedPngBytes], {type: "image/png"})),
         });
       }
     }
@@ -814,6 +946,7 @@ export class TraceModal {
       aiAdvice,
       aiBusy: false,
       aiError: "",
+      useRawTexture: initialUseRawTexture,
       userCustomizedParams: false,
       opts,
       previewTab: "vector",
@@ -915,6 +1048,13 @@ export class TraceModal {
     }
   }
 
+  activeTextureBytes() {
+    const s = this.state;
+    if (!s || !s.useRawTexture || !s.aiCleaned || !s.rawBytes || !s.activeBytes) return null;
+    if (s.rawBytes === s.activeBytes) return null;
+    return s.rawBytes;
+  }
+
   scheduleTrace() {
     const s = this.state;
     if (!s) return;
@@ -926,8 +1066,10 @@ export class TraceModal {
     this.syncConfirmButton();
 
     const bytesCopy = new Uint8Array(s.activeBytes);
+    const tex = this.activeTextureBytes();
+    const textureCopy = tex ? new Uint8Array(tex) : null;
     const optsCopy = structuredClone(s.opts);
-    this.requestTrace(bytesCopy, optsCopy)
+    this.requestTrace(bytesCopy, optsCopy, textureCopy)
       .then(traced => {
         if (this.state !== s || seq !== this.traceSeq) return;
         s.traceBusy = false;
@@ -988,6 +1130,10 @@ export class TraceModal {
     byId("trace-lines").checked = o.lines;
     byId("trace-preview-only-opts").hidden = o.mode !== "preview";
 
+    const hasDistinctRaw = Boolean(s.aiCleaned && s.rawBytes && s.activeBytes && s.rawBytes !== s.activeBytes);
+    byId("trace-texture-wrap").hidden = !hasDistinctRaw;
+    byId("trace-use-raw-texture").checked = Boolean(s.useRawTexture);
+
     // AI per-mode note
     const preset = presetForMode(s.aiAdvice, o.mode);
     const noteWrap = byId("trace-ai-mode-note-wrap");
@@ -1015,8 +1161,10 @@ export class TraceModal {
     if (s.aiConfirmed) {
       byId("trace-ai-confirmed-badge").textContent = s.aiReused
         ? "已自动复用上次确认的提纯底稿（免重复消耗 AI 额度）"
-        : !s.aiCleaned
-          ? "已从提纯库加载底稿（免重跑 AI），请直接选择刺绣模式"
+        : s.fromLibrary
+          ? (s.aiCleaned
+            ? "已从提纯库加载底稿与原图纹理（免重跑 AI），请直接选择刺绣模式"
+            : "已从提纯库加载底稿（免重跑 AI），请直接选择刺绣模式")
           : "已确认并保存到提纯库（PNG 底稿 + AI 建议），下次可直接复用";
       byId("trace-ai-restore-raw-confirmed").hidden = !s.aiCleaned;
     } else {
@@ -1155,7 +1303,8 @@ export class TraceModal {
       statsEl.classList.remove("error");
       const r = s.result;
       const linesPart = r.lines > 0 ? ` · ${r.lines} 条线稿` : "";
-      statsEl.textContent = `${r.colors.length} 种颜色 · ${r.shapes} shapes${linesPart} · ${r.method}`;
+      const texturePart = r.textureGuided ? " · 原图纹理导向" : "";
+      statsEl.textContent = `${r.colors.length} 种颜色 · ${r.shapes} shapes${linesPart} · ${r.method}${texturePart}`;
       swatchesEl.replaceChildren(...r.colors.map(([r8, g8, b8]) => {
         const sw = document.createElement("span");
         sw.className = "swatch";
@@ -1188,6 +1337,7 @@ export class TraceModal {
         rawBytes: s.rawBytes,
         activeBytes: s.activeBytes,
         aiCleaned: s.aiCleaned,
+        useRawTexture: s.useRawTexture,
         fromLibrary: s.fromLibrary,
         aiAdvice: s.aiAdvice,
         opts: structuredClone(s.opts),
@@ -1209,11 +1359,18 @@ export class TraceModal {
   }
 
   async openLibraryModal() {
+    await this.waitForBackend?.();
+    const titleEl = this.libDialog.querySelector(".modal-head strong");
+    if (titleEl) {
+      titleEl.textContent = this.isBackendMode?.()
+        ? "提纯库（本机 ~/Documents/ZigZag/提纯库）"
+        : "提纯库（浏览器本地存储）";
+    }
     const listEl = document.getElementById("library-list");
     listEl.innerHTML = "<p class='panel-note'>正在读取提纯库…</p>";
     this.libDialog.showModal();
     try {
-      const items = await listCleanedLibrary();
+      const items = await this.listLibraryEntries();
       if (!items.length) {
         listEl.innerHTML = "<p class='panel-note'>提纯库还是空的。打开一张图片并点击「开始提纯 → 确认并保存到提纯库」后，就会出现在这里（免重跑 AI 直接选模式）。</p>";
         return;
@@ -1222,18 +1379,27 @@ export class TraceModal {
       for (const item of items) {
         const card = document.createElement("div");
         card.className = "lib-card";
-        const imgUrl = URL.createObjectURL(new Blob([item.pngBytes], {type: "image/png"}));
         const img = document.createElement("img");
-        img.src = imgUrl;
+        if (item.previewUrl) {
+          img.src = item.previewUrl;
+        } else {
+          const imgUrl = URL.createObjectURL(new Blob([item.pngBytes], {type: "image/png"}));
+          img.src = imgUrl;
+          img.onload = () => URL.revokeObjectURL(imgUrl);
+        }
         img.alt = item.name;
-        img.onload = () => URL.revokeObjectURL(imgUrl);
 
         const meta = document.createElement("div");
         meta.className = "lib-meta";
         const recText = item.advice
           ? `AI 推荐：${traceModeLabel(item.advice.recommended_mode)}`
           : "PNG 提纯底稿";
-        meta.innerHTML = `<strong title="${item.filename}">${item.name}</strong><small>${recText}</small>`;
+        const titleNode = document.createElement("strong");
+        titleNode.title = item.filename || item.name;
+        titleNode.textContent = item.name;
+        const subNode = document.createElement("small");
+        subNode.textContent = recText;
+        meta.append(titleNode, subNode);
 
         const actions = document.createElement("div");
         actions.className = "lib-actions";
@@ -1241,16 +1407,31 @@ export class TraceModal {
         useBtn.type = "button";
         useBtn.className = "primary";
         useBtn.textContent = "选择模式导入";
-        useBtn.addEventListener("click", () => {
+        useBtn.addEventListener("click", async () => {
           this.libDialog.close();
-          this.openFromLibraryEntry(item);
+          try {
+            await this.openFromLibraryEntry(item);
+          } catch (err) {
+            if (!this.libDialog.open) this.libDialog.showModal();
+            const errEl = document.createElement("p");
+            errEl.className = "panel-note error";
+            errEl.textContent = `加载提纯底稿失败：${err.message || err}`;
+            listEl.replaceChildren(errEl);
+          }
         });
         const delBtn = document.createElement("button");
         delBtn.type = "button";
         delBtn.textContent = "删除";
         delBtn.addEventListener("click", async () => {
-          await deleteCleanedFromLibrary(item.id);
-          this.openLibraryModal();
+          try {
+            await this.deleteLibraryEntry(item.id);
+            this.openLibraryModal();
+          } catch (err) {
+            const errEl = document.createElement("p");
+            errEl.className = "panel-note error";
+            errEl.textContent = `删除提纯底稿失败：${err.message || err}`;
+            listEl.replaceChildren(errEl);
+          }
         });
         actions.append(useBtn, delBtn);
         card.append(img, meta, actions);
@@ -1258,7 +1439,10 @@ export class TraceModal {
       }
       listEl.replaceChildren(frag);
     } catch (err) {
-      listEl.innerHTML = `<p class="panel-note error">读取提纯库失败：${err.message || err}</p>`;
+      const errEl = document.createElement("p");
+      errEl.className = "panel-note error";
+      errEl.textContent = `读取提纯库失败：${err.message || err}`;
+      listEl.replaceChildren(errEl);
     }
   }
 }

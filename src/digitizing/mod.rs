@@ -11,6 +11,9 @@ mod mat_layered;
 pub use mat_layered::{MatLayeredConfig, mat_layered_config_path};
 mod streamline;
 mod foreground;
+pub(crate) fn detect_foreground_mask(width: usize, height: usize, rgba: &[u8]) -> Vec<bool> {
+    foreground::detect_foreground(width, height, rgba)
+}
 pub mod guides;
 pub mod quality;
 mod stitching;
@@ -127,24 +130,60 @@ impl DigitizedImage {
         self.stitch_svg(width_mm, mapped, &stitching::Advice::default())
     }
 
+    /// Align a raw textured RGBA source image to this segmented image's
+    /// foreground silhouette once so downstream stitch planners can read a 1:1
+    /// aligned texture buffer regardless of resolution or slight crop drift.
+    pub(crate) fn align_texture(
+        &self,
+        raw_rgba: &[u8],
+        raw_w: usize,
+        raw_h: usize,
+    ) -> Option<Vec<u8>> {
+        let fg: Vec<bool> = self.owners.iter().map(Option::is_some).collect();
+        if raw_w == self.width
+            && raw_h == self.height
+            && raw_rgba.len() == raw_w.checked_mul(raw_h)?.checked_mul(4)?
+        {
+            let raw_fg = foreground::detect_foreground(raw_w, raw_h, raw_rgba);
+            let raw_bbox = field::mask_bbox(&raw_fg, raw_w, raw_h)?;
+            let target_bbox = field::mask_bbox(&fg, self.width, self.height)?;
+            let raw_area = (raw_bbox.1 - raw_bbox.0 + 1) * (raw_bbox.3 - raw_bbox.2 + 1);
+            let target_area =
+                (target_bbox.1 - target_bbox.0 + 1) * (target_bbox.3 - target_bbox.2 + 1);
+            let total = raw_w * raw_h;
+            let bboxes_match = raw_bbox.0.abs_diff(target_bbox.0) <= 2
+                && raw_bbox.1.abs_diff(target_bbox.1) <= 2
+                && raw_bbox.2.abs_diff(target_bbox.2) <= 2
+                && raw_bbox.3.abs_diff(target_bbox.3) <= 2;
+            let raw_full_bleed = raw_area * 100 >= total * 95 && target_area * 100 < total * 85;
+            if bboxes_match || raw_full_bleed {
+                return Some(raw_rgba.to_vec());
+            }
+        }
+        field::align_texture_to_mask(raw_rgba, raw_w, raw_h, &fg, self.width, self.height)
+    }
+
     pub(crate) fn directional_svg(
         &self,
         width_mm: f64,
         mapped: &[[u8; 3]],
         rgba: &[u8],
+        texture_rgba: Option<&[u8]>,
         guides: &guides::Guides,
         contour: bool,
-    ) -> (String, usize) {
+    ) -> (String, usize, bool) {
         let advice = stitching::advise(
             self,
             rgba,
+            texture_rgba,
             guides.axis(),
             mapped,
             width_mm / self.width as f64,
             contour,
         );
         let lines = advice.borders.len() + usize::from(advice.axis.is_some());
-        (self.stitch_svg(width_mm, mapped, &advice), lines)
+        let guided = advice.texture_guided;
+        (self.stitch_svg(width_mm, mapped, &advice), lines, guided)
     }
 
     /// Natural layered embroidery inspired by hand-digitized botanical work:
@@ -157,9 +196,10 @@ impl DigitizedImage {
         width_mm: f64,
         mapped: &[[u8; 3]],
         rgba: &[u8],
+        texture_rgba: Option<&[u8]>,
         guides: &guides::Guides,
-    ) -> (String, usize) {
-        mat_layered::mat_layered_svg(self, width_mm, mapped, rgba, guides)
+    ) -> (String, usize, bool) {
+        mat_layered::mat_layered_svg(self, width_mm, mapped, rgba, texture_rgba, guides)
     }
 
     /// Directionality-aware streamline needle painting (Route B, Liu et al. 2023).
@@ -168,9 +208,10 @@ impl DigitizedImage {
         width_mm: f64,
         mapped: &[[u8; 3]],
         rgba: &[u8],
+        texture_rgba: Option<&[u8]>,
         guides: &guides::Guides,
-    ) -> (String, usize) {
-        streamline::streamline_svg(self, width_mm, mapped, rgba, guides)
+    ) -> (String, usize, bool) {
+        streamline::streamline_svg(self, width_mm, mapped, rgba, texture_rgba, guides)
     }
 
     fn stitch_svg(&self, width_mm: f64, mapped: &[[u8; 3]], advice: &stitching::Advice) -> String {
@@ -293,6 +334,15 @@ impl DigitizedImage {
                 }
             }
             let mut region_params = advice.regions.get(i).cloned();
+            // Smooth pixel-staircase outlines in pure Regions mode on real-sized images
+            // so downstream boolean unions and stitch planning run fast with clean edges.
+            if advice.regions.is_empty() && self.width > 16 && self.height > 16 {
+                let tol = (0.10 * px_per_mm).min(0.65);
+                let simplified = crate::boolean::simplify_rings(&rings, tol);
+                if !simplified.is_empty() {
+                    rings = simplified;
+                }
+            }
             if region_params
                 .as_ref()
                 .is_some_and(|p| p.kind == Some(crate::params::Kind::Contour))
@@ -465,89 +515,9 @@ pub(crate) fn from_rgba_configured(
         "RGBA dimensions do not match"
     );
     let n = width * height;
-    let has_transparency = rgba.chunks_exact(4).any(|p| p[3] <= 16);
-    let mut border = Vec::new();
-    for i in 0..n {
-        let x = i % width;
-        let y = i / width;
-        if x == 0 || y == 0 || x + 1 == width || y + 1 == height {
-            let p = &rgba[i * 4..i * 4 + 4];
-            if p[3] > 16 {
-                border.push([p[0], p[1], p[2]]);
-            }
-        }
-    }
-    let mut border_color = [255u8; 3];
-    if !border.is_empty() {
-        for c in 0..3 {
-            let mut v: Vec<_> = border.iter().map(|p| p[c]).collect();
-            v.sort_unstable();
-            border_color[c] = v[v.len() / 2];
-        }
-    }
-    let bg_dist = |p: &[u8]| -> u32 {
-        (0..3)
-            .map(|c| (p[c] as i32 - border_color[c] as i32).unsigned_abs().pow(2))
-            .sum()
-    };
-    let pixel_chroma = |p: &[u8]| -> u8 {
-        p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2])
-    };
-    let border_is_neutral = pixel_chroma(&border_color) <= 10;
-    // Seed from a close match to the backdrop on the image border. While
-    // growing, allow a wider color difference so a shadow or antialiasing
-    // at the mouth of a narrow cutout doesn't seal its background off.
-    // On a neutral backdrop (e.g. white), guard wide-radius growth with a
-    // low-chroma check so tinted light foreground patches (cream/ivory/pale
-    // green variegation touching the outer rim) are never eaten as backdrop.
-    const BACKDROP_SEED_RADIUS: u32 = 34;
-    const BACKDROP_TIGHT_RADIUS: u32 = 18;
-    const BACKDROP_GROW_RADIUS: u32 = 72;
-    let mut background = vec![false; n];
-    let mut queue = std::collections::VecDeque::new();
-    for i in 0..n {
-        if rgba[i * 4 + 3] <= 16 {
-            background[i] = true;
-            queue.push_back(i);
-        } else if !has_transparency
-            && (i % width == 0 || i % width + 1 == width || i < width || i / width + 1 == height)
-        {
-            if bg_dist(&rgba[i * 4..i * 4 + 3]) <= BACKDROP_SEED_RADIUS.pow(2) {
-                background[i] = true;
-                queue.push_back(i);
-            }
-        }
-    }
-    while !has_transparency {
-        let Some(i) = queue.pop_front() else { break };
-        let x = i % width;
-        let y = i / width;
-        for j in [
-            i.checked_sub(1).filter(|_| x > 0),
-            i.checked_add(1).filter(|_| x + 1 < width),
-            i.checked_sub(width).filter(|_| y > 0),
-            i.checked_add(width).filter(|_| y + 1 < height),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if !background[j] {
-                let p = &rgba[j * 4..j * 4 + 3];
-                let d2 = bg_dist(p);
-                let is_bg = d2 <= BACKDROP_TIGHT_RADIUS.pow(2)
-                    || (d2 <= BACKDROP_GROW_RADIUS.pow(2)
-                        && (!border_is_neutral || pixel_chroma(p) <= 12));
-                if is_bg {
-                    background[j] = true;
-                    queue.push_back(j);
-                }
-            }
-        }
-    }
-    if !has_transparency {
-        foreground::extend_into_slits(width, height, rgba, border_color, &mut background);
-    }
-    let mut foreground: Vec<bool> = background.into_iter().map(|outside| !outside).collect();
+    // Detect foreground mask via transparency or border-connected backdrop
+    // flood-fill + narrow slit extension (shared with raw texture alignment).
+    let mut foreground: Vec<bool> = foreground::detect_foreground(width, height, rgba);
     for edit in edits {
         edit.apply(&mut foreground, width, height);
     }
@@ -562,12 +532,42 @@ pub(crate) fn from_rgba_configured(
         "no foreground found; disable region tracing for a full-bleed image"
     );
     let k = requested_colors.clamp(2, 10).min(samples.len());
-    // Deterministic farthest-point initialization, then RGB k-means.
-    let mut centers = vec![samples[0]];
+    // Deterministic perceptual-distance initialization seeded from the dominant
+    // quantized color bucket (avoiding edge anti-aliasing outliers at samples[0]),
+    // followed by perceptual-weighted k-means refinement.
+    let mut bucket_counts: BTreeMap<[u8; 3], (usize, [u64; 3])> = BTreeMap::new();
+    let stride = (samples.len() / 24_000).max(1);
+    for p in samples.iter().step_by(stride) {
+        let key = [p[0] >> 3, p[1] >> 3, p[2] >> 3];
+        let e = bucket_counts.entry(key).or_insert((0, [0; 3]));
+        e.0 += 1;
+        e.1[0] += p[0] as u64;
+        e.1[1] += p[1] as u64;
+        e.1[2] += p[2] as u64;
+    }
+    let first_center = bucket_counts
+        .into_values()
+        .max_by_key(|(cnt, _)| *cnt)
+        .map(|(cnt, sum)| {
+            [
+                (sum[0] / cnt as u64) as u8,
+                (sum[1] / cnt as u64) as u8,
+                (sum[2] / cnt as u64) as u8,
+            ]
+        })
+        .unwrap_or(samples[0]);
+    let mut centers = vec![first_center];
     while centers.len() < k {
         let next = samples
             .iter()
-            .max_by_key(|p| centers.iter().map(|c| rgb_dist(**p, *c)).min().unwrap_or(0))
+            .step_by(stride)
+            .max_by_key(|p| {
+                centers
+                    .iter()
+                    .map(|c| perceptual_rgb_dist(**p, *c))
+                    .min()
+                    .unwrap_or(0)
+            })
             .copied()
             .unwrap();
         if centers.contains(&next) {
@@ -575,10 +575,10 @@ pub(crate) fn from_rgba_configured(
         }
         centers.push(next);
     }
-    for _ in 0..8 {
+    for _ in 0..10 {
         let mut sums = vec![[0u64; 4]; centers.len()];
         for p in &samples {
-            let j = nearest_rgb(*p, &centers);
+            let j = nearest_perceptual_rgb(*p, &centers);
             for c in 0..3 {
                 sums[j][c] += p[c] as u64;
             }
@@ -595,7 +595,7 @@ pub(crate) fn from_rgba_configured(
     let mut labels = vec![None; n];
     for i in 0..n {
         if foreground[i] {
-            labels[i] = Some(nearest_rgb(
+            labels[i] = Some(nearest_perceptual_rgb(
                 [rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]],
                 &centers,
             ));
@@ -999,10 +999,22 @@ fn rgb_dist(a: [u8; 3], b: [u8; 3]) -> u32 {
         .map(|i| (a[i] as i32 - b[i] as i32).unsigned_abs().pow(2))
         .sum()
 }
-fn nearest_rgb(p: [u8; 3], cs: &[[u8; 3]]) -> usize {
+/// Fast redmean perceptual RGB distance squared (closer to human vision than raw RGB
+/// while remaining integer-fast for per-pixel k-means assignment).
+fn perceptual_rgb_dist(a: [u8; 3], b: [u8; 3]) -> u64 {
+    let rmean = ((a[0] as i64) + (b[0] as i64)) / 2;
+    let dr = (a[0] as i64) - (b[0] as i64);
+    let dg = (a[1] as i64) - (b[1] as i64);
+    let db = (a[2] as i64) - (b[2] as i64);
+    let wr = ((512 + rmean) * dr * dr) >> 8;
+    let wg = 4 * dg * dg;
+    let wb = ((767 - rmean) * db * db) >> 8;
+    (wr + wg + wb) as u64
+}
+fn nearest_perceptual_rgb(p: [u8; 3], cs: &[[u8; 3]]) -> usize {
     cs.iter()
         .enumerate()
-        .min_by_key(|(_, c)| rgb_dist(p, **c))
+        .min_by_key(|(_, c)| perceptual_rgb_dist(p, **c))
         .map(|(i, _)| i)
         .unwrap_or(0)
 }
@@ -1076,7 +1088,7 @@ mod tests {
         }
         let image = DigitizedImage::from_labels(w, h, &labels, &colors).unwrap();
         let axis = [[31.0, 10.0], [34.0, 36.0], [30.0, 70.0]];
-        let advice = stitching::advise(&image, &rgba, Some(&axis), &colors, 0.25, true);
+        let advice = stitching::advise(&image, &rgba, None, Some(&axis), &colors, 0.25, true);
         assert_eq!(advice.borders.len(), 2, "one outer edge and one hole edge");
         let inside = |x, y| {
             advice

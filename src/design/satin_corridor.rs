@@ -86,6 +86,89 @@ impl Corridor {
         for rails in super::satin_rails(shape).into_iter().flatten() {
             corridors.extend(Self::from_rails(&rails));
         }
+        if !corridors.is_empty() {
+            return corridors;
+        }
+        // Outline / Border Conduit ("环城地下高速"):
+        // 1) Bold multi-pass running strokes (repeats >= 2 or thick border strokes)
+        // 2) Thin outline/border fill rings (est width <= 3.5 mm) sewn later on top
+        //    expose a safe 0.3 mm inset perimeter corridor that hides travel from
+        //    earlier interior color blocks underneath the final border/outline!
+        match &shape.geometry {
+            crate::svg::Geometry::Stroke { lines, width } => {
+                let kind = shape.params.kind.unwrap_or(crate::params::Kind::Run);
+                let bold_run = kind == crate::params::Kind::Run
+                    && (shape.params.repeats.unwrap_or(1) >= 2 || *width >= 8.0);
+                if bold_run {
+                    let hw = (shape.params.width.map(|w| w * 10.0).unwrap_or(*width) * 0.5)
+                        .clamp(4.0, 20.0);
+                    for (pts, closed) in lines {
+                        if pts.len() >= 2 && polyline_length(pts) >= 15.0 {
+                            let sampled = resample_keep_corners(pts, 12.0);
+                            if sampled.len() >= 2 {
+                                corridors.push(Self {
+                                    points: sampled,
+                                    rails: Vec::new(),
+                                    closed: *closed,
+                                    half_width: hw,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            crate::svg::Geometry::Fill { rings, rule } => {
+                let kind = shape.params.kind.unwrap_or(crate::params::Kind::Fill);
+                if kind == crate::params::Kind::Fill && !rings.is_empty() {
+                    let perim: f64 = rings
+                        .iter()
+                        .filter(|r| r.len() >= 2)
+                        .map(|r| {
+                            let mut l = polyline_length(r);
+                            if let (Some(&a), Some(&b)) = (r.first(), r.last()) {
+                                l += a.dist(b);
+                            }
+                            l
+                        })
+                        .sum();
+                    let mut areas: Vec<f64> = rings
+                        .iter()
+                        .map(|r| crate::boolean::ring_area(r))
+                        .collect();
+                    areas.sort_by(|a, b| b.total_cmp(a));
+                    let net_area = if areas.is_empty() {
+                        0.0
+                    } else {
+                        let mut tot = areas[0];
+                        for &h in &areas[1..] {
+                            tot = (tot - h).max(0.0);
+                        }
+                        tot.max(areas[0] * 0.1)
+                    };
+                    let est_w = if perim > 1.0 { 2.5 * net_area / perim } else { 0.0 };
+                    // Only thin outline/frame fills (width 0.5..=3.5 mm = 5..=35 units)
+                    // with meaningful length act as perimeter conduits.
+                    if (5.0..=35.0).contains(&est_w) && perim >= 60.0 {
+                        let inset_d = -(est_w * 0.35).clamp(1.5, 4.0);
+                        let inset_rings = crate::boolean::offset(rings, *rule, inset_d);
+                        let hw = (est_w * 0.45).clamp(3.5, 16.0);
+                        for r in inset_rings {
+                            if r.len() >= 3 && polyline_length(&r) >= 20.0 {
+                                let sampled = resample_keep_corners(&r, 12.0);
+                                if sampled.len() >= 3 {
+                                    corridors.push(Self {
+                                        points: sampled,
+                                        rails: Vec::new(),
+                                        closed: true,
+                                        half_width: hw,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         corridors
     }
 
@@ -410,5 +493,24 @@ mod tests {
                 "each return stitch should align closely with satin rungs (dx={dx:.1}, dy={dy:.1})"
             );
         }
+    }
+
+    #[test]
+    fn outline_ring_road_corridor_supports_bold_run_and_thin_fill() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50">
+  <path id="bold_outline_run_r=3" d="M5,5 L45,5 L45,45 L5,45 Z" fill="none" stroke="#111111" stroke-width="0.9"/>
+  <path id="thin_frame" d="M5,5 L45,5 L45,45 L5,45 Z M7,7 L43,7 L43,43 L7,43 Z" fill="#111111" fill-rule="evenodd"/>
+</svg>"##;
+        let doc = crate::document::Document::from_svg(svg, "corridor_ring", None).unwrap();
+        let c_run = Corridor::for_shape(&doc.shapes[0]);
+        assert!(
+            !c_run.is_empty(),
+            "bold triple-run outer border must expose a ring-road corridor"
+        );
+        let c_fill = Corridor::for_shape(&doc.shapes[1]);
+        assert!(
+            !c_fill.is_empty(),
+            "thin 2.0 mm outline fill frame must expose a ring-road corridor"
+        );
     }
 }

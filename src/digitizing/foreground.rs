@@ -1,5 +1,102 @@
 use std::collections::VecDeque;
 
+/// Detect background pixels (transparent pixels, or border-connected backdrop
+/// pixels close to the sampled border color including narrow antialiased slits).
+pub(super) fn detect_background(width: usize, height: usize, rgba: &[u8]) -> Vec<bool> {
+    let n = width * height;
+    let has_transparency = rgba.chunks_exact(4).any(|p| p[3] <= 16);
+    let mut border = Vec::new();
+    for i in 0..n {
+        let x = i % width;
+        let y = i / width;
+        if x == 0 || y == 0 || x + 1 == width || y + 1 == height {
+            let p = &rgba[i * 4..i * 4 + 4];
+            if p[3] > 16 {
+                border.push([p[0], p[1], p[2]]);
+            }
+        }
+    }
+    let mut border_color = [255u8; 3];
+    if !border.is_empty() {
+        for c in 0..3 {
+            let mut v: Vec<_> = border.iter().map(|p| p[c]).collect();
+            v.sort_unstable();
+            border_color[c] = v[v.len() / 2];
+        }
+    }
+    let bg_dist = |p: &[u8]| -> u32 {
+        (0..3)
+            .map(|c| (p[c] as i32 - border_color[c] as i32).unsigned_abs().pow(2))
+            .sum()
+    };
+    let pixel_chroma = |p: &[u8]| -> u8 {
+        p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2])
+    };
+    let border_is_neutral = pixel_chroma(&border_color) <= 10;
+    // Seed from a close match to the backdrop on the image border. While
+    // growing, allow a wider color difference so a shadow or antialiasing
+    // at the mouth of a narrow cutout doesn't seal its background off.
+    // On a neutral backdrop (e.g. white), guard wide-radius growth with a
+    // low-chroma check so tinted light foreground patches (cream/ivory/pale
+    // green variegation touching the outer rim) are never eaten as backdrop.
+    const BACKDROP_SEED_RADIUS: u32 = 34;
+    const BACKDROP_TIGHT_RADIUS: u32 = 18;
+    const BACKDROP_GROW_RADIUS: u32 = 72;
+    let mut background = vec![false; n];
+    let mut queue = VecDeque::new();
+    for i in 0..n {
+        if rgba[i * 4 + 3] <= 16 {
+            background[i] = true;
+            queue.push_back(i);
+        } else if !has_transparency
+            && (i % width == 0 || i % width + 1 == width || i < width || i / width + 1 == height)
+        {
+            if bg_dist(&rgba[i * 4..i * 4 + 3]) <= BACKDROP_SEED_RADIUS.pow(2) {
+                background[i] = true;
+                queue.push_back(i);
+            }
+        }
+    }
+    while !has_transparency {
+        let Some(i) = queue.pop_front() else { break };
+        let x = i % width;
+        let y = i / width;
+        for j in [
+            i.checked_sub(1).filter(|_| x > 0),
+            i.checked_add(1).filter(|_| x + 1 < width),
+            i.checked_sub(width).filter(|_| y > 0),
+            i.checked_add(width).filter(|_| y + 1 < height),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !background[j] {
+                let p = &rgba[j * 4..j * 4 + 3];
+                let d2 = bg_dist(p);
+                let is_bg = d2 <= BACKDROP_TIGHT_RADIUS.pow(2)
+                    || (d2 <= BACKDROP_GROW_RADIUS.pow(2)
+                        && (!border_is_neutral || pixel_chroma(p) <= 12));
+                if is_bg {
+                    background[j] = true;
+                    queue.push_back(j);
+                }
+            }
+        }
+    }
+    if !has_transparency {
+        extend_into_slits(width, height, rgba, border_color, &mut background);
+    }
+    background
+}
+
+/// Detect foreground pixels (`!detect_background`).
+pub(super) fn detect_foreground(width: usize, height: usize, rgba: &[u8]) -> Vec<bool> {
+    detect_background(width, height, rgba)
+        .into_iter()
+        .map(|outside| !outside)
+        .collect()
+}
+
 /// Extend the opaque backdrop mask along faint, narrow gaps where softer
 /// pixels separate two stronger foreground edges. The gap must touch the
 /// existing exterior, and the weak evidence can only extend it a short way.

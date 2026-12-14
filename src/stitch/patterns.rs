@@ -379,6 +379,7 @@ pub fn tartan(
                     // (As the cells are: on the canvas's grid.)
                     origin: P::default(),
                     pattern: None,
+                    entry_target: None,
                     exit_target: None,
                     feather: 0.0,
                 };

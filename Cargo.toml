@@ -58,7 +58,9 @@ tempfile = "3"
 vectorcraft-trace = { path = "vendor/vectorcraft-trace" }
 kurbo = "0.13"
 
-tiny_http = { version = "0.12", optional = true }
+# HTTP server for `zigzag serve` and Studio helpers (native targets only).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tiny_http = "0.12"
 
 # The macOS menu bar (studio). Elsewhere the menus are drawn in the window.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -73,7 +75,7 @@ wasm-bindgen = { version = "=0.2.129", optional = true }
 [features]
 web = ["dep:wasm-bindgen"]
 default = []
-gui = ["dep:eframe", "dep:rfd", "dep:tiny_http", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
+gui = ["dep:eframe", "dep:rfd", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
 menu-check = ["gui", "dep:muda"]
 ble = ["dep:btleplug", "dep:futures", "dep:tokio", "dep:uuid", "dep:libdbus-sys"]
 

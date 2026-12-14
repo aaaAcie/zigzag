@@ -1,4 +1,6 @@
 import {colorHex, StitchCanvas} from "./canvas.js";
+import {AutoDigitizeModal} from "./auto_digitize.js";
+import {SimpleStudio} from "./studio_simple.js";
 import {
   TRACE_MODES,
   TraceModal,
@@ -33,6 +35,10 @@ const canvas = new StitchCanvas(byId("canvas"), selectObject, moveObject);
 let worker;
 let traceWorker;
 let traceQueue = Promise.resolve();
+let traceAbort;
+let traceGen = 0;
+let backendEnabled = false;
+let backendOptions = null;
 let busy = false;
 let synced = false;
 let active;
@@ -57,19 +63,88 @@ for (const [id, label] of Object.entries(kinds)) {
   byId("kind-menu").append(item);
 }
 
+function bytesToBase64(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < u8.length; i += chunk) {
+    binary += String.fromCharCode(...u8.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function populateOptionMenus(opts) {
+  if (!opts) return;
+  const machine = byId("machine");
+  machine.replaceChildren(new Option("未指定", ""));
+  for (const profile of opts.machines || []) machine.add(new Option(profile.name, profile.id));
+
+  const hoop = byId("hoop");
+  if (!hoop.options.length) {
+    for (const size of [[100, 100], [70, 70], [130, 180], [160, 260], [200, 300]]) {
+      hoop.add(new Option(size.join(" × ") + " mm", size.join("x")));
+    }
+  }
+
+  const fabric = byId("fabric");
+  fabric.replaceChildren(...(opts.fabrics || []).map(id => new Option(fabricNames[id] ?? id, id)));
+
+  const menu = byId("export-menu");
+  menu.querySelectorAll("[data-machine-file]").forEach(button => button.remove());
+  for (const [ext] of opts.formats || []) {
+    const button = document.createElement("button");
+    button.dataset.download = ext;
+    button.dataset.machineFile = "";
+    button.textContent = "导出 " + ext.toUpperCase() + "…";
+    button.disabled = true;
+    menu.insertBefore(button, menu.querySelector('[data-download="svg"]'));
+  }
+  updateControls();
+}
+
+async function detectBackend() {
+  try {
+    const resp = await fetch("/api/options", {cache: "no-store"});
+    if (!resp.ok) return {enabled: false};
+    const data = await resp.json();
+    if (data?.serverMode === true) {
+      backendEnabled = true;
+      backendOptions = data;
+      options ??= data;
+      if (!scene) populateOptionMenus(data);
+      if (data?.simpleStudio === true) {
+        simpleStudio.setServerFormats(data.formats);
+        byId("pro-back-simple").hidden = false;
+        if (!active) simpleStudio.show();
+      }
+      return {enabled: true, options: data};
+    }
+  } catch {
+    // Fall back to static WASM + IndexedDB mode.
+  }
+  return {enabled: false};
+}
+
+const backendPromise = detectBackend();
+
 function setStatus(message, error = false) {
   status.textContent = message;
   status.classList.toggle("error", error);
 }
 
 function updateControls() {
-  for (const action of ["open", "sample", "library", "retrace-modal", "ref-preview", "undo", "redo", "play"]) {
+  for (const action of ["open", "sample", "library", "auto-digitize", "retrace-modal", "ref-preview", "undo", "redo", "play"]) {
     const disabled = busy || (action === "undo" && !active?.undo.length)
       || (action === "redo" && !active?.redo.length) || (action === "play" && !scene?.stitches)
-      || ((action === "retrace-modal" || action === "ref-preview") && !active?.traceSource);
+      || ((action === "auto-digitize" || action === "retrace-modal" || action === "ref-preview") && !active?.traceSource);
     for (const button of document.querySelectorAll('[data-action="' + action + '"]')) {
       button.disabled = disabled;
     }
+  }
+  const adBtn = byId("toolbar-auto-digitize");
+  if (adBtn) {
+    adBtn.hidden = !backendEnabled;
+    adBtn.textContent = active?.autoResult ? "✦ 工艺报告 / 重打版" : "✦ AI 智能打版";
   }
   const hasTrace = Boolean(active?.traceSource);
   byId("trace-mode-bar").hidden = !hasTrace;
@@ -91,8 +166,49 @@ function updateControls() {
   progress.disabled = busy || !scene?.stitches;
 }
 
-function requestTrace(bytes, traceOpts) {
-  const runOne = () => {
+function requestTrace(bytes, traceOpts, textureBytes = null) {
+  const bytesCopy = bytes instanceof Uint8Array ? new Uint8Array(bytes) : new Uint8Array(bytes);
+  const textureCopy = textureBytes?.length
+    ? (textureBytes instanceof Uint8Array ? new Uint8Array(textureBytes) : new Uint8Array(textureBytes))
+    : null;
+  const myGen = ++traceGen;
+  traceAbort?.abort();
+  const runOne = async () => {
+    await backendPromise;
+    if (backendEnabled) {
+      if (myGen !== traceGen) {
+        throw new DOMException("已取消过期矢量化请求", "AbortError");
+      }
+      const controller = new AbortController();
+      traceAbort = controller;
+      const timer = setTimeout(() => controller.abort(new Error("timeout")), 60_000);
+      try {
+        const resp = await fetch("/api/trace", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          signal: controller.signal,
+          body: JSON.stringify({
+            imageBase64: bytesToBase64(bytesCopy),
+            textureBase64: textureCopy ? bytesToBase64(textureCopy) : null,
+            options: traceOpts ?? {},
+          }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data.error) {
+          throw new Error(data.error || `图像矢量化失败（HTTP ${resp.status}）`);
+        }
+        return data;
+      } catch (err) {
+        if (controller.signal.aborted && controller.signal.reason?.message === "timeout") {
+          throw new Error("图像矢量化超时，请缩小图片或减少颜色后重试。");
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+        if (traceAbort === controller) traceAbort = undefined;
+      }
+    }
+
     traceWorker ??= new Worker(new URL("./worker.js", import.meta.url), {type: "module"});
     return new Promise((resolve, reject) => {
       const stop = error => {
@@ -108,7 +224,12 @@ function requestTrace(bytes, traceOpts) {
         if (data.error) reject(new Error(data.error));
         else resolve(data.result);
       };
-      traceWorker.postMessage({action: "trace", bytes, options: traceOpts});
+      traceWorker.postMessage({
+        action: "trace",
+        bytes: bytesCopy,
+        textureBytes: textureCopy,
+        options: traceOpts,
+      });
     });
   };
   const next = traceQueue.then(runOne, runOne);
@@ -149,9 +270,94 @@ function renderRefOverlay() {
   document.querySelector('[data-action="ref-preview"]')?.setAttribute("aria-pressed", "true");
 }
 
+const simpleStudio = new SimpleStudio({
+  onOpenAiSettings: () => {
+    byId("trace-ai-settings")?.click();
+  },
+  onOpenPro: payload => {
+    if (!payload?.svg) return;
+    run("正在载入到专业画布…", async () => {
+      const stem = (payload.name || "zigzag_design").replace(/\.[^.]+$/, "");
+      const doc = {
+        svg: payload.svg,
+        name: stem,
+        filename: `${stem}.svg`,
+        edits: {objects: {}},
+        undo: [],
+        redo: [],
+        selected: -1,
+        traceSource: payload.rawBytes ? {
+          rawBytes: payload.rawBytes,
+          activeBytes: payload.rawBytes,
+          mime: payload.mime || "image/png",
+          name: stem,
+          filename: payload.name || `${stem}.png`,
+          aiCleaned: false,
+          fromLibrary: false,
+          useRawTexture: true,
+          opts: {mode: "layered", widthMm: 80},
+        } : null,
+        autoResult: payload.report ? {svg: payload.svg, report: payload.report} : null,
+      };
+      await plan(doc, doc.edits, true);
+      setStatus("已切换到专业画布（可逐对象微调，或随时点右上角返回 AI 打版台）");
+    });
+  },
+});
+
+byId("pro-back-simple")?.addEventListener("click", () => {
+  simpleStudio.show();
+});
+
+const autoDigitizeModal = new AutoDigitizeModal({
+  getHoop: () => scene?.hoop ?? [100, 100],
+  getFabric: () => scene?.fabric ?? byId("fabric")?.value ?? "standard",
+  getMachine: () => scene?.machine ?? byId("machine")?.value ?? "",
+  onOpenAiSettings: () => {
+    byId("trace-ai-settings")?.click();
+  },
+  onSwitchManual: snap => {
+    traceModal.openImage({
+      rawBytes: snap.rawBytes,
+      mime: snap.mime,
+      name: snap.name,
+      filename: snap.filename,
+      target: snap.target,
+      fromLibrary: false,
+    }).catch(err => setStatus(err.message || String(err), true));
+  },
+  onCommit: ({svg, target, traceSource, autoResult}) => {
+    run("正在载入 AI 智能打版成品…", async () => {
+      if (target === "replace" && active) {
+        active.svg = svg;
+        active.traceSource = traceSource;
+        active.autoResult = autoResult;
+        active.selected = -1;
+        await plan(active, {objects: {}}, false);
+      } else {
+        const doc = {
+          svg,
+          name: traceSource.name,
+          filename: traceSource.name + ".svg",
+          undo: [],
+          redo: [],
+          selected: -1,
+          traceSource,
+          autoResult,
+        };
+        await plan(doc, {objects: {}}, true);
+      }
+      renderRefOverlay();
+      setStatus(autoResult?.report?.summary_zh || "已载入 AI 智能打版成品，可直接导出机器文件。");
+    });
+  },
+});
+
 const traceModal = new TraceModal({
   requestTrace,
   getHoop: () => scene?.hoop ?? [100, 100],
+  isBackendMode: () => backendEnabled,
+  waitForBackend: () => backendPromise,
   onOpenLibrary: () => traceModal.openLibraryModal(),
   onCommit: ({traced, target, traceSource}) => {
     run(`正在生成「${traceModeLabel(traceSource.opts.mode)}」线迹…`, async () => {
@@ -173,7 +379,8 @@ const traceModal = new TraceModal({
         await plan(doc, {objects: {}}, true);
       }
       if (!byId("ref-overlay").hidden) renderRefOverlay();
-      setStatus(`已应用「${traceModeLabel(traceSource.opts.mode)}」（${traced.colors.length} 色，${traced.shapes + traced.lines} 个对象）`);
+      const textureNote = traced.textureGuided ? "，原图纹理导向" : "";
+      setStatus(`已应用「${traceModeLabel(traceSource.opts.mode)}」（${traced.colors.length} 色，${traced.shapes + traced.lines} 个对象${textureNote}）`);
     });
   },
 });
@@ -197,6 +404,23 @@ function requestEngine(message) {
     };
     worker.postMessage(message);
   });
+}
+
+async function requestPlan(svg, name, edits) {
+  await backendPromise;
+  if (backendEnabled) {
+    const resp = await fetch("/api/plan", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({svg, name, edits}),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || data.error) {
+      throw new Error(data.error || `刺绣规划失败（HTTP ${resp.status}）`);
+    }
+    return data;
+  }
+  return requestEngine({action: "plan", svg, name, edits});
 }
 
 async function run(message, action) {
@@ -335,12 +559,12 @@ function renderTabs() {
 }
 
 async function plan(doc, edits, reset) {
-  const result = await requestEngine({action: "plan", svg: doc.svg, name: doc.name, edits});
+  const result = await requestPlan(doc.svg, doc.name, edits);
   if (!openDocs.includes(doc)) openDocs.push(doc);
   active = doc;
   active.edits = edits;
   scene = result.scene;
-  options = result.options;
+  options = result.options || options || backendOptions;
   synced = true;
   byId("placeholder").hidden = true;
 
@@ -429,7 +653,12 @@ function importFile(selected) {
       setStatus("图片文件不能超过 20 MiB。", true);
       return;
     }
-    traceModal.openFromFile(selected, {target: "open"}).catch(err => {
+    backendPromise.then(() => {
+      if (backendEnabled && backendOptions?.autoDigitize) {
+        return autoDigitizeModal.openFromFile(selected, {target: "open"});
+      }
+      return traceModal.openFromFile(selected, {target: "open"});
+    }).catch(err => {
       setStatus(err.message || String(err), true);
     });
     return;
@@ -455,7 +684,27 @@ function importFile(selected) {
 function download(format) {
   if (!synced || (format !== "svg" && !scene?.stitches)) return;
   return run("正在生成文件…", async () => {
-    const bytes = await requestEngine({action: "download", format});
+    await backendPromise;
+    let bytes;
+    if (backendEnabled) {
+      const resp = await fetch("/api/export", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          svg: active.svg,
+          name: active.name,
+          edits: active.edits,
+          format,
+        }),
+      });
+      if (!resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        throw new Error(data.error || `导出失败（HTTP ${resp.status}）`);
+      }
+      bytes = await resp.arrayBuffer();
+    } else {
+      bytes = await requestEngine({action: "download", format});
+    }
     const type = format === "svg" ? "image/svg+xml" : "application/octet-stream";
     const url = URL.createObjectURL(new Blob([bytes], {type}));
     const anchor = document.createElement("a");
@@ -509,6 +758,11 @@ function setTool(tool) {
 const actions = {
   open: () => file.click(),
   library: () => traceModal.openLibraryModal(),
+  "auto-digitize": () => {
+    if (active?.traceSource) {
+      autoDigitizeModal.openFromExisting(active).catch(err => setStatus(err.message || String(err), true));
+    }
+  },
   "retrace-modal": () => {
     if (active?.traceSource) {
       traceModal.openForRetrace(active.traceSource).catch(err => setStatus(err.message || String(err), true));
@@ -569,13 +823,18 @@ byId("toolbar-trace-mode").addEventListener("change", event => {
   const nextOpts = structuredClone(src.opts);
   nextOpts.mode = mode;
   if (src.aiAdvice) applyAdviceToOptions(src.aiAdvice, nextOpts, mode);
+  const useTexture = Boolean(
+    (src.useRawTexture ?? true) && src.aiCleaned && src.rawBytes && src.activeBytes && src.rawBytes !== src.activeBytes
+  );
+  const textureBytes = useTexture ? new Uint8Array(src.rawBytes) : null;
   run(`正在切换到「${traceModeLabel(mode)}」…`, async () => {
-    const traced = await requestTrace(new Uint8Array(src.activeBytes), nextOpts);
+    const traced = await requestTrace(new Uint8Array(src.activeBytes), nextOpts, textureBytes);
     src.opts = nextOpts;
     active.svg = traced.svg;
     active.selected = -1;
     await plan(active, {objects: {}}, false);
-    setStatus(`已切换为「${traceModeLabel(mode)}」（${traced.colors.length} 色，${traced.shapes + traced.lines} 个对象）`);
+    const textureNote = traced.textureGuided ? "，原图纹理导向" : "";
+    setStatus(`已切换为「${traceModeLabel(mode)}」（${traced.colors.length} 色，${traced.shapes + traced.lines} 个对象${textureNote}）`);
   });
 });
 byId("ref-close").addEventListener("click", hideRefOverlay);
@@ -622,6 +881,7 @@ for (const form of document.querySelectorAll("form")) {
   });
 }
 document.addEventListener("keydown", event => {
+  if (simpleStudio.isVisible()) return;
   if (busy || event.defaultPrevented) return;
   const key = event.key.toLowerCase();
   if (key === "escape") {

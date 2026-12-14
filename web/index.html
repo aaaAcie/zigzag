@@ -3,12 +3,179 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="ZigZag 网页刺绣编辑器">
-  <title>ZigZag</title>
-  <link rel="stylesheet" href="./style.css?v=2">
-  <script type="module" src="./app.js?v=2"></script>
+  <meta name="description" content="ZigZag AI 刺绣打版台">
+  <title>ZigZag · AI 刺绣打版台</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
 </head>
 <body>
+  <!-- 全新极简「AI 刺绣打版台」（默认首屏：上传定尺 -> 仅拿捏不准时拍板 -> 对话精修 -> 一键导出） -->
+  <div id="simple-studio" class="simple-studio" hidden>
+    <header class="ss-header">
+      <div class="ss-brand-wrap">
+        <strong class="ss-brand">✦ ZigZag</strong>
+        <span class="ss-subtitle">AI 刺绣打版台</span>
+      </div>
+      <div class="ss-header-actions">
+        <button type="button" id="ss-btn-new" class="ss-ghost" hidden>+ 新图打版</button>
+        <button type="button" id="ss-btn-ai" class="ss-ghost">API 设置</button>
+        <button type="button" id="ss-btn-pro" class="ss-ghost" title="切换到完整专业画布编辑器（手工节点与逐对象参数）">专业画布 ↗</button>
+      </div>
+    </header>
+    <input id="ss-file-input" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.svg,image/png,image/jpeg,image/webp,image/gif,image/svg+xml" hidden>
+
+    <!-- 视图 1：极简上传与基础定尺 -->
+    <section id="ss-upload" class="ss-upload-page">
+      <div class="ss-hero">
+        <h1>放一张效果图，直接出少剪线刺绣文件</h1>
+        <p>AI 打版师自动决定是否提纯、搭配针法与藏底走线；只有在风格喜好上拿捏不准时，才请你 1 秒拍板。</p>
+      </div>
+      <div id="ss-dropzone" class="ss-dropzone" role="button" tabindex="0" aria-label="点击或拖入效果图">
+        <div class="ss-drop-icon">✦</div>
+        <strong>拖入效果图 / 插画 / 实拍绣品照片</strong>
+        <span>点击选择文件，或直接 <kbd>⌘V</kbd> 粘贴截图（支持 PNG / JPG / WebP）</span>
+      </div>
+      <p id="ss-upload-error" class="ai-error ss-center-err" hidden></p>
+      <div class="ss-basic-bar">
+        <label class="ss-basic-field">
+          <span>成品宽度</span>
+          <div class="ss-unit-input">
+            <input id="ss-width" type="number" min="10" max="400" step="1" value="80">
+            <em>mm</em>
+          </div>
+        </label>
+        <label class="ss-basic-field">
+          <span>绣框规格</span>
+          <select id="ss-hoop">
+            <option value="100x100" selected>100 × 100 mm（标准小框）</option>
+            <option value="130x180">130 × 180 mm（常用中框）</option>
+            <option value="160x260">160 × 260 mm（大框）</option>
+            <option value="200x300">200 × 300 mm（特大框）</option>
+          </select>
+        </label>
+        <label class="ss-basic-field">
+          <span>目标面料</span>
+          <select id="ss-fabric">
+            <option value="standard" selected>普通织物 / 斜纹布 / 帆布</option>
+            <option value="thin-cap">软帽 / 薄棉布</option>
+            <option value="structured-cap">硬挺帽面</option>
+            <option value="knit">针织 / T 恤 / 绒布</option>
+          </select>
+        </label>
+        <label class="ss-basic-field">
+          <span>绣花机类型</span>
+          <select id="ss-machine-class">
+            <option value="single" selected>家用单针机（优先少换色）</option>
+            <option value="multi">商用多针机（极限少剪线）</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <!-- 视图 2：AI 审稿 & 关键风格拍板（仅拿捏不准时弹出 1-2 张卡片） -->
+    <section id="ss-clarify" class="ss-clarify-page" hidden>
+      <div class="ss-clarify-card">
+        <div class="ss-clarify-left">
+          <div class="ss-img-frame">
+            <img id="ss-clarify-img" alt="上传的样稿预览">
+            <span id="ss-clarify-size" class="ss-pane-label"></span>
+          </div>
+        </div>
+        <div class="ss-clarify-right">
+          <div id="ss-clarify-loading" class="ss-clarify-loading">
+            <span class="spinner"></span>
+            <strong>AI 打版师正在审稿…</strong>
+            <p>识别画面层次、主体比例与剪线关键点，马上给出方案</p>
+          </div>
+          <p id="ss-clarify-error" class="ai-error" hidden></p>
+          <div id="ss-clarify-content" class="ss-clarify-content" hidden>
+            <div class="ss-kicker">AI 审稿结果</div>
+            <h2 id="ss-clarify-summary"></h2>
+            <div id="ss-clarify-pills" class="ss-pills"></div>
+            <p id="ss-clarify-plan" class="ss-plan-note"></p>
+            <div id="ss-clarify-questions" class="ss-questions"></div>
+            <input id="ss-clarify-notes" class="ss-note-input" type="text" placeholder="可选补充要求（如：眼睛要特别有神、尽量少换色、想要厚实徽章感）…">
+            <div class="ss-clarify-actions">
+              <button type="button" id="ss-clarify-back" class="ss-ghost">← 换一张图</button>
+              <button type="button" id="ss-clarify-go" class="primary ss-go-btn">✦ 一键开始智能打版</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 视图 3：打版进度 -> 成品审图 + 对话精修 + 一键导出 -->
+    <section id="ss-workspace" class="ss-ws" hidden>
+      <div class="ss-stage-col">
+        <div class="ss-stage-bar">
+          <div class="segmented" role="tablist" aria-label="视图切换">
+            <button type="button" data-ss-view="final" aria-pressed="true">刺绣成品</button>
+            <button type="button" data-ss-view="compare" aria-pressed="false">原图对比</button>
+            <button type="button" data-ss-view="density" aria-pressed="false">剪线与密度透视</button>
+            <button type="button" data-ss-view="simulate" aria-pressed="false">走针模拟 ▶</button>
+          </div>
+        </div>
+        <div class="ss-stage-box">
+          <div id="ss-pane-a" class="ss-pane">
+            <img alt="刺绣成品预览" hidden>
+            <span class="ss-pane-label" hidden></span>
+          </div>
+          <div id="ss-pane-b" class="ss-pane" hidden>
+            <img alt="刺绣成品对比" hidden>
+            <span class="ss-pane-label" hidden></span>
+          </div>
+          <div id="ss-sim-wrap" class="ss-sim-wrap" hidden>
+            <canvas id="ss-sim-canvas" class="ss-sim-canvas"></canvas>
+            <div id="ss-sim-loading" class="ss-sim-loading" hidden>
+              <span class="spinner"></span>
+              <span>正在加载走针模拟…</span>
+            </div>
+            <div class="ss-sim-bar">
+              <button type="button" id="ss-sim-play" class="primary ss-sim-play" aria-label="播放/暂停">▶</button>
+              <button type="button" id="ss-sim-restart" class="ss-ghost ss-sim-restart" title="从头播放">↺</button>
+              <input type="range" id="ss-sim-progress" class="ss-sim-progress" min="0" max="100" value="0">
+              <select id="ss-sim-speed" class="ss-sim-speed" aria-label="播放速度">
+                <option value="1">1×</option>
+                <option value="5" selected>5×</option>
+                <option value="15">15×</option>
+                <option value="40">40×</option>
+              </select>
+              <button type="button" id="ss-sim-mode" class="ss-ghost ss-sim-mode" title="切换 3D 绣线 / 细线轨迹">3D</button>
+              <span id="ss-sim-status" class="ss-sim-status">0 / 0 针</span>
+            </div>
+          </div>
+          <div id="ss-working-overlay" class="ss-working-overlay" hidden></div>
+        </div>
+        <div id="ss-metrics-bar" class="ss-metrics-bar" hidden></div>
+      </div>
+
+      <aside class="ss-partner-col">
+        <div class="ss-export-card">
+          <div class="ss-export-row">
+            <select id="ss-export-format" aria-label="刺绣文件格式"></select>
+            <button type="button" id="ss-btn-export" class="primary ss-export-btn" disabled>⬇ 导出刺绣文件</button>
+          </div>
+          <p id="ss-ws-error" class="ai-error" hidden></p>
+        </div>
+
+        <div class="ss-chat-card">
+          <div class="ss-chat-head">
+            <strong>✦ 跟 AI 打版师沟通改稿</strong>
+            <button type="button" id="ss-btn-undo" class="ss-ghost small-btn" hidden>↩ 撤回上一版</button>
+          </div>
+          <div id="ss-chat-log" class="ss-chat-log"></div>
+          <div id="ss-quick-chips" class="ss-quick-chips"></div>
+          <div class="ss-chat-composer">
+            <textarea id="ss-chat-input" rows="2" placeholder="直接说哪里想改，例如：“把剪线压到 8 次以内”、“外圈加深绿包边”、“针感更柔和”…"></textarea>
+            <button type="button" id="ss-chat-send" class="primary" disabled>发送修改</button>
+          </div>
+        </div>
+      </aside>
+    </section>
+  </div>
+
+  <!-- 原专业画布编辑器（收进角落「专业画布」入口，随时无损切换） -->
+  <div id="pro-workspace" class="pro-workspace">
   <header class="menubar">
     <strong class="brand">ZigZag</strong>
     <nav aria-label="主菜单">
@@ -29,19 +196,21 @@
         <button data-action="grid" aria-pressed="true">网格</button>
       </div></details>
     </nav>
+    <button type="button" id="pro-back-simple" class="pro-back-simple" hidden>← 返回 AI 打版台</button>
     <input id="file" type="file" accept=".svg,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif,.bmp,image/png,image/jpeg,image/webp,image/gif" hidden>
   </header>
 
   <div class="toolbar" aria-label="文件工具">
     <button id="open" data-action="open">打开…</button>
     <button id="sample" data-action="sample">打开示例</button>
-    <button id="cleaned-library" data-action="library" title="从浏览器提纯库选择已保存的提纯底稿 (PNG)，免重跑 AI 直接选模式">提纯库</button>
+    <button id="cleaned-library" data-action="library" title="从提纯库选择已保存的提纯底稿 (PNG)，免重跑 AI 直接选模式">提纯库</button>
     <span class="toolbar-divider"></span>
     <div id="trace-mode-bar" class="trace-mode-bar" hidden>
+      <button type="button" id="toolbar-auto-digitize" class="primary small-btn" data-action="auto-digitize" title="打开 AI 经验打版师：查看工艺报告或重新智能打版">✦ AI 智能打版</button>
       <label class="mode-inline">模式
         <select id="toolbar-trace-mode" aria-label="刺绣模式"></select>
       </label>
-      <button type="button" data-action="retrace-modal">调参</button>
+      <button type="button" data-action="retrace-modal">手动调参</button>
       <button type="button" data-action="ref-preview" aria-pressed="false">参考图</button>
       <span class="toolbar-divider"></span>
     </div>
@@ -81,8 +250,8 @@
         <div id="board" class="board" data-tool="select">
           <canvas id="canvas" aria-label="刺绣画布"></canvas>
           <div id="placeholder" class="placeholder">
-            <p>将 SVG 或图片（PNG / JPG）拖到画布上</p>
-            <button data-action="open" class="primary">打开图稿 / 图片…</button>
+            <p>拖入效果图 / 样稿（PNG / JPG）或 SVG，AI 打版师自动权衡针法与剪线生成刺绣文件</p>
+            <button data-action="open" class="primary">✦ 上传效果图智能打版…</button>
           </div>
         </div>
       </div>
@@ -143,6 +312,103 @@
     <span id="dimensions"></span>
     <span id="metrics"></span>
   </footer>
+  </div>
+
+  <!-- AI 经验打版师弹窗（样稿 -> 自动审稿分流 -> 部件针法混搭 -> 多轮视觉/剪线自审精修） -->
+  <dialog id="auto-digitize-dialog" class="modal ad-modal">
+    <div class="modal-head">
+      <div class="ad-head-left">
+        <strong>✦ AI 经验打版师</strong>
+        <span class="muted-text">根据样稿自动权衡提纯、针法混搭、密度与剪线次数</span>
+      </div>
+      <div class="ad-head-actions">
+        <button type="button" id="ad-switch-manual" class="small-btn">切换到手动模式 / 提纯…</button>
+        <button type="button" id="ad-ai-settings" class="small-btn">API 设置…</button>
+        <button type="button" id="ad-close" class="icon-close" aria-label="关闭">×</button>
+      </div>
+    </div>
+    <div class="ad-body">
+      <div class="ad-left">
+        <div id="ad-view-tabs" class="segmented" hidden>
+          <button type="button" data-ad-view="orig_vs_final" aria-pressed="true">原图 ↔ 最终针迹</button>
+          <button type="button" data-ad-view="base_vs_final" aria-pressed="false">精修前 ↔ 精修后</button>
+          <button type="button" data-ad-view="density" aria-pressed="false">密度热力 & 剪线诊断</button>
+        </div>
+        <div id="ad-stage" class="trace-stage">
+          <div id="ad-pane-left" class="trace-pane">
+            <img alt="左侧预览" hidden>
+            <span class="pane-badge" hidden></span>
+            <div class="pane-spinner" hidden><span class="spinner"></span></div>
+          </div>
+          <div id="ad-pane-right" class="trace-pane" hidden>
+            <img alt="右侧预览" hidden>
+            <span class="pane-badge" hidden></span>
+            <div class="pane-spinner" hidden><span class="spinner"></span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="ad-right">
+        <div class="ad-config-box">
+          <div class="trace-form">
+            <div class="field">
+              <span>成品宽度</span>
+              <div class="width-row">
+                <input id="ad-width" type="number" min="5" max="400" step="0.5" value="80">
+                <button type="button" id="ad-fit-hoop" class="small-btn">适配绣框</button>
+                <span id="ad-height-label" class="muted-text"></span>
+              </div>
+            </div>
+            <label class="field">目标面料
+              <select id="ad-fabric">
+                <option value="standard" selected>标准织物 / 斜纹布</option>
+                <option value="thin-cap">软帽 / 薄棉布</option>
+                <option value="structured-cap">硬挺帽面</option>
+                <option value="knit">针织 / 绒布</option>
+              </select>
+            </label>
+            <label class="field">精修深度
+              <select id="ad-rounds">
+                <option value="2" selected>标准（2 轮视觉×剪线自审）</option>
+                <option value="3">深度（3 轮精细打磨）</option>
+                <option value="1">快速（1 轮部件规划）</option>
+              </select>
+            </label>
+            <label class="field">提纯策略
+              <select id="ad-purify">
+                <option value="auto" selected>智能判断（推荐，干净图自动跳过）</option>
+                <option value="skip">强制跳过提纯（原图直出）</option>
+                <option value="force">强制语义分色提纯</option>
+              </select>
+            </label>
+          </div>
+          <input id="ad-notes" class="ad-notes" type="text" placeholder="可选：补充偏好，如“尽量少剪线”、“保留毛绒感”、“徽章要粗包边”…">
+          <button type="button" id="ad-start" class="primary ad-start-btn">✦ 一键 AI 智能打版</button>
+          <p id="ad-error" class="ai-error" hidden></p>
+        </div>
+
+        <div id="ad-timeline-wrap" class="ad-timeline-wrap" hidden>
+          <h3 class="trace-sec-title">打版师工作流</h3>
+          <ol id="ad-timeline" class="ad-timeline"></ol>
+        </div>
+
+        <div id="ad-report" class="ad-report" hidden>
+          <h3 class="trace-sec-title">工艺决策与取舍报告</h3>
+          <div id="ad-report-pills" class="ad-pills"></div>
+          <p id="ad-report-summary" class="ad-summary"></p>
+          <div id="ad-metrics-grid" class="ad-metrics-grid"></div>
+          <details open class="ad-rounds-details">
+            <summary>各轮针法与剪线精修明细</summary>
+            <div id="ad-rounds-list" class="ad-rounds-list"></div>
+          </details>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" id="ad-cancel">取消</button>
+      <button type="button" id="ad-confirm" class="primary" disabled>✓ 打开成品到画布并导出</button>
+    </div>
+  </dialog>
 
   <!-- 图片矢量化与刺绣弹窗（与桌面端 Studio 对齐） -->
   <dialog id="trace-dialog" class="modal trace-modal">
@@ -267,6 +533,11 @@
               <span id="trace-height-label" class="muted-text"></span>
             </div>
           </div>
+        </div>
+
+        <div id="trace-texture-wrap" class="trace-texture-wrap" hidden>
+          <label class="check"><input id="trace-use-raw-texture" type="checkbox" checked> 复用原图纹理走针方向</label>
+          <p id="trace-texture-hint" class="muted-text">提纯稿负责干净分色，原图纹理负责指导走针方向（适合实拍绣品/叶脉/毛发）</p>
         </div>
 
         <div id="trace-ai-mode-note-wrap" class="ai-mode-note-wrap" hidden>

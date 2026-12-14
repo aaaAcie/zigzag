@@ -21,6 +21,11 @@ pub mod svg;
 pub mod trace;
 pub mod wilcom;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod craft;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod server;
+
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 mod web;
 

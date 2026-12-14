@@ -90,15 +90,17 @@ pub(super) fn streamline_svg(
     width_mm: f64,
     mapped: &[[u8; 3]],
     rgba: &[u8],
+    texture_rgba: Option<&[u8]>,
     guides: &Guides,
-) -> (String, usize) {
+) -> (String, usize, bool) {
     let w = img.width;
     let h = img.height;
     let px_per_mm = w as f64 / width_mm;
 
-    let advice = stitching::advise(img, rgba, guides.axis(), mapped, width_mm / w as f64, true);
+    let advice = stitching::advise(img, rgba, None, guides.axis(), mapped, width_mm / w as f64, true);
     let fg: Vec<bool> = img.owners.iter().map(Option::is_some).collect();
-    let etf = OrientationField::from_rgba(rgba, &fg, w, h, px_per_mm);
+    let etf = OrientationField::from_rgba_with_texture(rgba, texture_rgba, &fg, w, h, px_per_mm);
+    let textured = etf.has_strong_texture();
 
     // Clip streamlines & base veil strictly inside `advice.borders` inset by -0.25 mm
     // so the continuous 1.15 mm satin border covers every interior stitch with ZERO protrusion.
@@ -127,33 +129,55 @@ pub(super) fn streamline_svg(
     };
 
     // Jobard–Lefer evenly-spaced streamline parameters:
-    // ~0.38 mm pitch packs curved streamlines tightly while leaving room for thread loft.
-    let d_sep = 0.38 * px_per_mm;
-    let d_test = 0.24 * px_per_mm;
-    let step = (0.35 * px_per_mm).max(0.8);
+    // ~0.38 mm pitch packs curved streamlines tightly while leaving room for thread loft;
+    // when guided by a strong real texture field, keep tight silky coverage (`0.37 mm`)
+    // so the base veil never peeks through as cross-hatched gaps between curving lobes.
+    let d_sep = (if textured { 0.37 } else { 0.38 }) * px_per_mm;
+    let d_test = (if textured { 0.23 } else { 0.24 }) * px_per_mm;
+    let step = (if textured { 0.38 } else { 0.35 } * px_per_mm).max(0.8);
     let max_steps = ((w.max(h) as f64) * 1.5 / step).ceil() as usize;
 
     let mut grid = OccupancyGrid::new(w, h, d_sep);
     let mut streamlines: Vec<Vec<P>> = Vec::new();
     let mut seed_queue: VecDeque<P> = VecDeque::new();
 
-    // Seed priority 1: slightly inside silhouette boundaries & high-contrast color
-    // boundaries so streamlines naturally align with veins and outer contours first.
-    let stride = (d_sep * 2.0).round().max(2.0) as usize;
-    for y in (1..h - 1).step_by(stride) {
-        for x in (1..w - 1).step_by(stride) {
-            let idx = y * w + x;
-            let Some(oid) = img.owners[idx] else {
-                continue;
-            };
-            let is_edge = img.owners[idx - 1] != Some(oid)
-                || img.owners[idx + 1] != Some(oid)
-                || img.owners[idx - w] != Some(oid)
-                || img.owners[idx + w] != Some(oid);
-            if is_edge {
+    // Seed priority 1: when strong texture guidance is present, seed from the
+    // highest-coherence interior texture locations first so main strokes glide
+    // smoothly across subtle color transitions; otherwise seed slightly inside
+    // silhouette & high-contrast color boundaries so streamlines align with veins
+    // and outer contours first.
+    if textured {
+        let sweep_step = (d_sep * 1.0).round().max(1.0) as usize;
+        let mut ranked: Vec<(f32, P)> = Vec::new();
+        for y in (0..h).step_by(sweep_step) {
+            for x in (0..w).step_by(sweep_step) {
                 let p = P::new(x as f64 + 0.5, y as f64 + 0.5);
                 if in_domain(p) {
-                    seed_queue.push_back(p);
+                    ranked.push((etf.texture_strength_at(p.x, p.y), p));
+                }
+            }
+        }
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (_, p) in ranked {
+            seed_queue.push_back(p);
+        }
+    } else {
+        let stride = (d_sep * 2.0).round().max(2.0) as usize;
+        for y in (1..h - 1).step_by(stride) {
+            for x in (1..w - 1).step_by(stride) {
+                let idx = y * w + x;
+                let Some(oid) = img.owners[idx] else {
+                    continue;
+                };
+                let is_edge = img.owners[idx - 1] != Some(oid)
+                    || img.owners[idx + 1] != Some(oid)
+                    || img.owners[idx - w] != Some(oid)
+                    || img.owners[idx + w] != Some(oid);
+                if is_edge {
+                    let p = P::new(x as f64 + 0.5, y as f64 + 0.5);
+                    if in_domain(p) {
+                        seed_queue.push_back(p);
+                    }
                 }
             }
         }
@@ -181,6 +205,11 @@ pub(super) fn streamline_svg(
                 } else {
                     (mx, my)
                 };
+                if textured && nx * vx + ny * vy < 0.50 {
+                    // Stop cleanly before sharp singularity turns (> 60 deg) to avoid chaotic knots
+                    // while allowing smooth lobe curves to flow continuously.
+                    break;
+                }
                 let next = P::new(cur.x + step * nx, cur.y + step * ny);
                 if !in_domain(next) || grid.too_close(next, d_test) {
                     break;
@@ -225,12 +254,14 @@ pub(super) fn streamline_svg(
     };
 
     // Process Jobard–Lefer queue until saturated, then sweep any remaining uncovered pockets.
-    let sweep_step = (d_sep * 1.4).round().max(2.0) as usize;
-    for y in (0..h).step_by(sweep_step) {
-        for x in (0..w).step_by(sweep_step) {
-            let p = P::new(x as f64 + 0.5, y as f64 + 0.5);
-            if in_domain(p) {
-                seed_queue.push_back(p);
+    if !textured {
+        let sweep_step = (d_sep * 1.4).round().max(2.0) as usize;
+        for y in (0..h).step_by(sweep_step) {
+            for x in (0..w).step_by(sweep_step) {
+                let p = P::new(x as f64 + 0.5, y as f64 + 0.5);
+                if in_domain(p) {
+                    seed_queue.push_back(p);
+                }
             }
         }
     }
@@ -241,6 +272,28 @@ pub(super) fn streamline_svg(
             }
             push_neighbors(&line, &mut seed_queue);
             streamlines.push(line);
+        }
+    }
+    // Fine pocket-filling sweep when texture-guided so diverging lobe streamlines
+    // never leave bare slits that expose the straight cross-angled base veil.
+    if textured {
+        let pocket_step = (d_sep * 0.75).round().max(1.0) as usize;
+        for y in (0..h).step_by(pocket_step) {
+            for x in (0..w).step_by(pocket_step) {
+                let p = P::new(x as f64 + 0.5, y as f64 + 0.5);
+                if in_domain(p) && !grid.too_close(p, d_sep * 0.82) {
+                    seed_queue.push_back(p);
+                    while let Some(seed) = seed_queue.pop_front() {
+                        if let Some(line) = trace_one(seed, &grid) {
+                            for &q in &line {
+                                grid.insert(q);
+                            }
+                            push_neighbors(&line, &mut seed_queue);
+                            streamlines.push(line);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -254,8 +307,17 @@ pub(super) fn streamline_svg(
     };
 
     let mut by_color: BTreeMap<[u8; 3], Vec<Vec<P>>> = BTreeMap::new();
-    let smooth_win = (1.1 * px_per_mm / step).round().clamp(2.0, 6.0) as isize;
-    let rdp_tol = (0.14 * px_per_mm).max(0.35);
+    let smooth_win = if textured {
+        (1.5 * px_per_mm / step).round().clamp(3.0, 7.0) as isize
+    } else {
+        (1.1 * px_per_mm / step).round().clamp(2.0, 6.0) as isize
+    };
+    let rdp_tol = if textured {
+        (0.19 * px_per_mm).max(0.40)
+    } else {
+        (0.14 * px_per_mm).max(0.35)
+    };
+    let min_seg_len = 1.8 * px_per_mm;
 
     for line in &streamlines {
         let raw_cols: Vec<Option<[u8; 3]>> = line.iter().map(|&p| color_at(p)).collect();
@@ -292,8 +354,17 @@ pub(super) fn streamline_svg(
             }
             let end = i.min(n - 1);
             let seg = &line[start..=end];
-            if seg.len() >= 2 && crate::geom::polyline_length(seg) >= 1.8 * px_per_mm {
-                let simp = super::field::simplify_open_rdp(seg, rdp_tol);
+            if seg.len() >= 2 && crate::geom::polyline_length(seg) >= min_seg_len {
+                let simp = if textured && seg.len() >= 3 {
+                    // Single endpoint-preserving Laplacian pass yields silky curves.
+                    let mut smoothed = seg.to_vec();
+                    for k in 1..seg.len() - 1 {
+                        smoothed[k] = seg[k] * 0.5 + (seg[k - 1] + seg[k + 1]) * 0.25;
+                    }
+                    super::field::simplify_open_rdp(&smoothed, rdp_tol)
+                } else {
+                    super::field::simplify_open_rdp(seg, rdp_tol)
+                };
                 if simp.len() >= 2 {
                     by_color.entry(c).or_default().push(simp);
                 }
@@ -888,7 +959,9 @@ pub(super) fn streamline_svg(
         merged.retain(|ch| crate::geom::polyline_length(ch) >= min_orphan_len);
 
         // Emit all merged ribbons of color `c` as ONE multi-subpath needle-painting
-        // run (`l=2.8 mm`, single pass `r=1`) so the stroke planner routes them cleanly.
+        // run (`l=2.8 mm`, or longer smoother `l=4.6 mm` when guided by strong texture,
+        // single pass `r=1`) so the stroke planner routes them cleanly.
+        let run_len_mm = if textured { 4.6 } else { 2.8 };
         let [r, g, b] = *c;
         let mut d = String::new();
         for ch in &merged {
@@ -903,7 +976,7 @@ pub(super) fn streamline_svg(
         if !d.is_empty() {
             writeln!(
                 out,
-                "<path id=\"stream_{stream_seq}_run_r=1_l=2.8_t={r:02x}{g:02x}{b:02x}\" d=\"{d}\" fill=\"none\" stroke=\"#{r:02x}{g:02x}{b:02x}\" stroke-width=\"{sw:.3}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+                "<path id=\"stream_{stream_seq}_run_r=1_l={run_len_mm:.1}_t={r:02x}{g:02x}{b:02x}\" d=\"{d}\" fill=\"none\" stroke=\"#{r:02x}{g:02x}{b:02x}\" stroke-width=\"{sw:.3}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
             )
             .unwrap();
             stream_seq += 1;
@@ -1027,5 +1100,6 @@ pub(super) fn streamline_svg(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width_mm:.2}mm\" height=\"{h_mm:.2}mm\" viewBox=\"0 0 {w} {h}\" data-zigzag=\"fabric=standard overlaps=0 hat=0 hoop=0\">\n{out}</svg>\n"
         ),
         lines,
+        textured,
     )
 }
