@@ -551,8 +551,9 @@ pub(super) fn mat_layered_svg(
     let mut emitted_colors: Vec<[u8; 3]> = vec![base_color];
     let mut layer_seq = 0usize;
     let mut stroke_seq = 0usize;
-    let min_wide_area = 4.2 * px_per_mm * px_per_mm;
-    let min_hole_area = 3.8 * px_per_mm * px_per_mm;
+    // Physical stitchable area floor for 40wt embroidery thread (~1.0 mm² ≈ 2–3 stitches).
+    let min_wide_area = 1.0 * px_per_mm * px_per_mm;
+    let min_hole_area = 1.2 * px_per_mm * px_per_mm;
     let simp_tol = (if textured { 0.45 } else { 0.38 } * px_per_mm).min(if textured {
         2.2
     } else {
@@ -1182,74 +1183,10 @@ pub(super) fn mat_layered_svg(
         edge_seq += 1;
     }
 
-    // 8. Tapered central axis/stem if detected.
-    if let Some(axis) = &advice.axis {
-        let [r, g, b] = axis.color;
-        if axis.points.len() >= 2 && axis.width.is_some() {
-            let pts: Vec<P> = axis.points.iter().map(|&[x, y]| P::new(x, y)).collect();
-            let mut cum = vec![0.0; pts.len()];
-            for i in 1..pts.len() {
-                cum[i] = cum[i - 1] + pts[i - 1].dist(pts[i]);
-            }
-            let total_len = (*cum.last().unwrap()).max(1e-6);
-            let fg_span_at = |frac: f64| -> usize {
-                let target = total_len * frac;
-                let idx = cum.partition_point(|&c| c < target).min(pts.len() - 1);
-                let p = pts[idx];
-                let prev = pts[idx.saturating_sub(1)];
-                let next = pts[(idx + 1).min(pts.len() - 1)];
-                let t = (next - prev).norm();
-                let perp = P::new(-t.y, t.x);
-                let mut count = 0usize;
-                for s in -80..=80 {
-                    let q = p + perp * (s as f64 * 0.5 * px_per_mm);
-                    let xi = q.x.round() as isize;
-                    let yi = q.y.round() as isize;
-                    if xi >= 0
-                        && yi >= 0
-                        && (xi as usize) < w
-                        && (yi as usize) < h
-                        && img.owners[yi as usize * w + xi as usize].is_some()
-                    {
-                        count += 1;
-                    }
-                }
-                count
-            };
-            let base_at_start = fg_span_at(0.15) >= fg_span_at(0.85);
-            let w_base = axis.width.unwrap_or(1.5).clamp(1.35, 1.95) * px_per_mm;
-            let w_tip = 1.02 * px_per_mm;
-            let mut rail_a = Vec::with_capacity(pts.len());
-            let mut rail_b = Vec::with_capacity(pts.len());
-            for i in 0..pts.len() {
-                let frac = (cum[i] / total_len).clamp(0.0, 1.0);
-                let taper_t = if base_at_start { frac } else { 1.0 - frac };
-                let half_w = 0.5 * (w_base + (w_tip - w_base) * taper_t);
-                let prev = pts[i.saturating_sub(1)];
-                let next = pts[(i + 1).min(pts.len() - 1)];
-                let t = (next - prev).norm();
-                let n = P::new(-t.y, t.x);
-                rail_a.push(pts[i] + n * half_w);
-                rail_b.push(pts[i] - n * half_w);
-            }
-            let mut d = String::new();
-            for (i, pt) in rail_a.iter().enumerate() {
-                let cmd = if i == 0 { 'M' } else { 'L' };
-                write!(d, "{cmd}{:.2} {:.2} ", pt.x, pt.y).unwrap();
-            }
-            for (i, pt) in rail_b.iter().enumerate() {
-                let cmd = if i == 0 { 'M' } else { 'L' };
-                write!(d, "{cmd}{:.2} {:.2} ", pt.x, pt.y).unwrap();
-            }
-            writeln!(
-                out,
-                "<path id=\"main_vein_satin_pc=0_ul=none_rails=1+2_t={r:02x}{g:02x}{b:02x}\" d=\"{d}\" fill=\"none\" stroke=\"#{r:02x}{g:02x}{b:02x}\" stroke-width=\"0.5\"/>"
-            )
-            .unwrap();
-        }
-    }
-
-    let lines = stroke_seq + edge_seq + usize::from(advice.axis.is_some());
+    // Real veins/stems are traced directly from image pixels & skeletons above;
+    // do NOT synthesize a speculative central `main_vein_satin` bar that can
+    // hallucinate a fake vertical stripe across non-symmetric subjects.
+    let lines = stroke_seq + edge_seq;
     let h_mm = h as f64 * width_mm / w as f64;
     (
         format!(

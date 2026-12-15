@@ -228,13 +228,23 @@ mod tests {
         density_spike.density_peak = report.density_peak.max(6.0) + 3.0;
         assert!(inspect::regression_reason(&report, &density_spike, 1).is_some());
 
-        let mut trim_spike_r1 = report.clone();
-        trim_spike_r1.trims = report.trims + 12;
-        assert!(inspect::regression_reason(&report, &trim_spike_r1, 1).is_some());
+        // Intermediate trim fluctuations during Round 1/2 craft edits are NOT prematurely
+        // rolled back before Stage 5 zero-trim routing runs.
+        let mut trim_shift_r1 = report.clone();
+        trim_shift_r1.trims = report.trims + 12;
+        assert!(inspect::regression_reason(&report, &trim_shift_r1, 1).is_none());
 
-        let mut trim_spike_r2 = report.clone();
-        trim_spike_r2.trims = report.trims + 5;
-        assert!(inspect::regression_reason(&report, &trim_spike_r2, 2).is_some());
+        // Unified production overhead time cost function check:
+        // Single-needle penalizes color changes heavily (35s vs 6s/trim),
+        // while multi-needle prefers 1 extra needle switch (1.5s) to save even 1 trim (6s).
+        assert!(
+            route::production_overhead_secs(5, 4, route::MachineClass::MultiNeedle)
+                < route::production_overhead_secs(6, 3, route::MachineClass::MultiNeedle)
+        );
+        assert!(
+            route::production_overhead_secs(6, 3, route::MachineClass::SingleNeedle)
+                < route::production_overhead_secs(5, 4, route::MachineClass::SingleNeedle)
+        );
     }
 
     #[test]
@@ -463,5 +473,92 @@ mod tests {
         let ctx2 = report2.prompt_context_json(&doc2);
         assert_eq!(ctx2["near_duplicate_colors"].as_array().unwrap().len(), 0);
         assert_eq!(ctx2["mixed_stitch_groups"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn planarize_never_buries_thin_veins_under_dark_base_fill() {
+        // Dark-green continuous leaf base + 4 light silver spots + 1.2 mm bright yellow-green
+        // branching vein Fill on top + outer border. Planarization + patch-first reordering
+        // must NEVER move the uncarved thin yellow-green veins underneath the dark-green base!
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="80mm" viewBox="0 0 60 80">
+  <path id="leaf_base" fill="#235c2a" d="M5,5 L55,5 L55,75 L5,75 Z"/>
+  <path id="spot_1" fill="#d8e6d0" d="M10,12 L22,12 L22,24 L10,24 Z"/>
+  <path id="spot_2" fill="#d8e6d0" d="M38,12 L50,12 L50,24 L38,24 Z"/>
+  <path id="spot_3" fill="#d8e6d0" d="M10,50 L22,50 L22,62 L10,62 Z"/>
+  <path id="spot_4" fill="#d8e6d0" d="M38,50 L50,50 L50,62 L38,62 Z"/>
+  <path id="yellow_midrib_vein" fill="#bed338" d="M29.4,8 L30.6,8 L30.6,72 L29.4,72 Z"/>
+  <path id="edge_border_satin" fill="none" stroke="#bed338" stroke-width="1.8" d="M5,5 L55,5 L55,75 L5,75 Z"/>
+</svg>"##;
+        let mut doc = Document::from_svg(svg, "vein_occlusion_test", None).unwrap();
+        let (design, _note) =
+            route::polish_zero_trim_routes(&mut doc, true, route::MachineClass::SingleNeedle);
+
+        let dark_green = [0x23, 0x5c, 0x2a];
+        let yellow_vein = [0xbe, 0xd3, 0x38];
+        let last_dark_block = design
+            .blocks
+            .iter()
+            .rposition(|b| b.color == dark_green)
+            .expect("dark base block must exist");
+        let last_yellow_block = design
+            .blocks
+            .iter()
+            .rposition(|b| b.color == yellow_vein)
+            .expect("yellow vein block must exist");
+        assert!(
+            last_yellow_block > last_dark_block,
+            "thin yellow-green veins must sew AFTER dark-green base fill (dark={last_dark_block}, yellow={last_yellow_block})"
+        );
+        // Also verify the vein shape itself is still present and sewn after leaf_base in doc order.
+        let base_pos = doc.shapes.iter().position(|s| s.id.contains("leaf_base")).unwrap();
+        let vein_pos = doc
+            .shapes
+            .iter()
+            .position(|s| s.id.contains("yellow_midrib_vein") || s.id.starts_with("skel_outline_"))
+            .expect("yellow vein shape must survive route polish");
+        assert!(
+            vein_pos > base_pos,
+            "vein shape (idx={vein_pos}) must stay above leaf_base (idx={base_pos})"
+        );
+    }
+
+    #[test]
+    fn first_principles_dag_and_visible_color_conservation_gate() {
+        // 3-layer stack: A (dark base) < B (1.2 mm middle stripe) < C (broad top white patch covering B's center).
+        // Old Tier-A/Tier-B bucketing would wrongly flip B above C; DAG topological ordering must
+        // preserve BOTH A < B and B < C, AND `preserves_visible_colors` must veto burying B under A.
+        let svg_good = r##"<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50">
+  <path id="base_a" fill="#1e4d2b" d="M4,4 L46,4 L46,46 L4,46 Z"/>
+  <path id="mid_stripe_b" fill="#bed338" d="M24.4,6 L25.6,6 L25.6,44 L24.4,44 Z"/>
+  <path id="top_badge_c" fill="#f0f4ee" d="M16,16 L34,16 L34,34 L16,34 Z"/>
+</svg>"##;
+        let svg_buried = r##"<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50">
+  <path id="mid_stripe_b" fill="#bed338" d="M24.4,6 L25.6,6 L25.6,44 L24.4,44 Z"/>
+  <path id="base_a" fill="#1e4d2b" d="M4,4 L46,4 L46,46 L4,46 Z"/>
+  <path id="top_badge_c" fill="#f0f4ee" d="M16,16 L34,16 L34,34 L16,34 Z"/>
+</svg>"##;
+        let mut doc = Document::from_svg(svg_good, "dag_3layer", None).unwrap();
+        let good_design = doc.plan();
+        let buried_design = Document::from_svg(svg_buried, "dag_buried", None)
+            .unwrap()
+            .plan();
+
+        // Conservation gate MUST reject the buried design where dark base hides the yellow stripe.
+        assert!(
+            !route::preserves_visible_colors(&good_design, &buried_design),
+            "visible color conservation gate must veto designs that bury an existing color"
+        );
+        assert!(
+            route::preserves_visible_colors(&good_design, &good_design),
+            "identical design must pass visible color conservation gate"
+        );
+
+        // Full route polish must preserve top-surface visibility of ALL 3 colors.
+        let (opt_design, _note) =
+            route::polish_zero_trim_routes(&mut doc, true, route::MachineClass::SingleNeedle);
+        assert!(
+            route::preserves_visible_colors(&good_design, &opt_design),
+            "optimized design must preserve visible color coverage of all 3 layers"
+        );
     }
 }

@@ -758,10 +758,12 @@ impl DesignReport {
     }
 }
 
-/// Hard safety guardrail: reject a candidate refinement round if it regresses
-/// sewability (zero stitches, severe error spike, massive exposed travel,
-/// needle-density spike, or trim explosion without compensating gains).
-pub fn regression_reason(before: &DesignReport, after: &DesignReport, round: usize) -> Option<String> {
+/// Hard physical sewability guardrail: reject a candidate refinement round ONLY
+/// if it violates physical sewability red lines (zero-stitch collapse, severe
+/// error spike, exposed-travel explosion, or extreme needle-density red-zone
+/// buildup). Intermediate trim fluctuations during Stage 3/4 craft edits are NOT
+/// prematurely rejected because Stage 5 zero-trim routing optimizes paths afterward.
+pub fn regression_reason(before: &DesignReport, after: &DesignReport, _round: usize) -> Option<String> {
     if after.stitches < 50 && before.stitches >= 50 {
         return Some(format!(
             "候选方案几乎没有针迹（{} 针），已自动回滚",
@@ -794,27 +796,6 @@ pub fn regression_reason(before: &DesignReport, after: &DesignReport, round: usi
         return Some(format!(
             "候选方案导致堆线红区大幅增加（峰值 {:.1} → {:.1}/mm²），已自动回滚",
             before.density_peak, after.density_peak
-        ));
-    }
-    if round == 1
-        && after.trims > before.trims + 8
-        && after.color_blocks + 6 >= before.color_blocks
-        && after.unique_colors >= before.unique_colors
-        && after.density_peak + 1.5 >= before.density_peak
-    {
-        return Some(format!(
-            "第 1 轮剪线大幅反弹（{} → {} 次）且未带来显著并色/换色或密度收益，已自动回滚",
-            before.trims, after.trims
-        ));
-    }
-    if round >= 2
-        && after.trims > before.trims + 3
-        && after.exposed_travel_count >= before.exposed_travel_count
-        && after.too_heavy_cells + 30 >= before.too_heavy_cells
-    {
-        return Some(format!(
-            "第 {round} 轮剪线不降反升（{} → {} 次）且未改善密度/外露走线，已自动回滚",
-            before.trims, after.trims
         ));
     }
     None

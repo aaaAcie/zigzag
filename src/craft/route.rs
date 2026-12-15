@@ -11,10 +11,10 @@ use crate::checks;
 use crate::design::{self, Design};
 use crate::document::{Document, Placement};
 use crate::formats::perceptual_distance;
-use crate::geom::{Bounds, FillRule, P, Polyline};
+use crate::geom::{Bounds, FillRule, P, Polyline, point_inside};
 use crate::params::Kind;
 use crate::svg::{Geometry, Shape};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use super::inspect::{DensityGrid, luma_rgb};
@@ -30,6 +30,23 @@ pub enum MachineClass {
     /// needle switches take ~1.5 s, so allow splitting a covering color block when
     /// it saves >= 4 trims per extra color block.
     MultiNeedle,
+}
+
+/// Unified physical production overhead cost in seconds:
+///   T_overhead = trims * 6.0 s + (color_blocks - 1) * T_color_change
+/// where `T_color_change` is 35.0 s for a home single-needle machine (manual rethreading)
+/// and 1.5 s for a commercial multi-needle machine (automatic needle switch).
+pub fn production_overhead_secs(
+    trims: usize,
+    color_blocks: usize,
+    machine_class: MachineClass,
+) -> f64 {
+    const TRIM_SECS: f64 = 6.0;
+    let color_change_secs = match machine_class {
+        MachineClass::SingleNeedle => 35.0,
+        MachineClass::MultiNeedle => 1.5,
+    };
+    trims as f64 * TRIM_SECS + color_blocks.saturating_sub(1) as f64 * color_change_secs
 }
 
 impl MachineClass {
@@ -434,31 +451,30 @@ fn build_planar_finalists(
 
     let n = planar.shapes.len();
     let boxes: Vec<Bounds> = planar.shapes.iter().map(shape_bounds).collect();
-    let areas: Vec<f64> = planar.shapes.iter().map(shape_area_mm2).collect();
-    let is_tier_a: Vec<bool> = planar
+    let is_carvable_fill: Vec<bool> = planar
         .shapes
         .iter()
-        .enumerate()
-        .map(|(i, s)| {
+        .map(|s| {
             s.params.kind != Some(Kind::Skip)
                 && matches!(s.geometry, Geometry::Fill { .. })
-                && areas[i] >= 2.2
                 && !s.id.starts_with("edge_")
                 && !s.id.contains("border")
         })
         .collect();
 
+    // First-principles physical seam overlap: derived directly from pull compensation
+    // + thread radius margin (~0.45 mm per side). Thin ribbons/veins naturally shrink to
+    // empty under this offset and therefore do NOT carve lower fills; the post-carve
+    // occlusion DAG below automatically preserves their exact z-order!
     let mut inset_above: Vec<Option<Vec<Polyline>>> = vec![None; n];
     for i in 0..n {
-        if !is_tier_a[i] {
+        if !is_carvable_fill[i] {
             continue;
         }
         if let Geometry::Fill { rings, rule } = &planar.shapes[i].geometry {
-            let min_span = boxes[i].width().min(boxes[i].height());
-            // Keep a generous 0.70 mm (0.40 mm on narrow patches) seam overlap under
-            // adjacent patches so pull compensation and curve fitting NEVER open bare-cloth cracks!
-            let inset = if min_span >= 22.0 { -7.0 } else { -4.0 };
-            let shrunk = boolean::offset(rings, *rule, inset);
+            let pull_mm = planar.shapes[i].params.pull.unwrap_or(0.20).clamp(0.15, 0.45);
+            let seam_inset_u = -((pull_mm + 0.25) * 10.0);
+            let shrunk = boolean::offset(rings, *rule, seam_inset_u);
             if !shrunk.is_empty() {
                 inset_above[i] = Some(shrunk);
             }
@@ -468,12 +484,12 @@ fn build_planar_finalists(
     let mut path_edits: Vec<(usize, bezier::BezPath)> = Vec::new();
     let mut dead_indices: Vec<usize> = Vec::new();
     for i in 0..n {
-        if !is_tier_a[i] {
+        if !is_carvable_fill[i] {
             continue;
         }
         let mut blockers: Vec<Vec<Polyline>> = Vec::new();
         for j in (i + 1)..n {
-            if !is_tier_a[j] || !bboxes_within(boxes[i], boxes[j], 0.5) {
+            if !is_carvable_fill[j] || !bboxes_within(boxes[i], boxes[j], 0.5) {
                 continue;
             }
             if let Some(ref poly) = inset_above[j] {
@@ -515,41 +531,31 @@ fn build_planar_finalists(
     let _ = planar.sync();
     let _ = unite_touching_same_color_fills(&mut planar, 3.5);
 
-    let mut tier_a_by_color: BTreeMap<[u8; 3], Vec<usize>> = BTreeMap::new();
-    let mut tier_b_indices: Vec<usize> = Vec::new();
+    // Build the exact post-carve occlusion DAG:
+    // Axiom: Two shapes (i < j) may swap sewing order IFF their post-carve visible
+    // footprints are disjoint. Any pair where `i` still significantly overlaps `j`
+    // (uncarved veins, narrow details, strokes, or stacked layers) gets a hard
+    // directed edge `i -> j` that NO color ordering is allowed to violate!
+    let (adj, in_deg, is_border) = build_post_carve_occlusion_dag(&planar);
+
     let mut color_first_pos: BTreeMap<[u8; 3], usize> = BTreeMap::new();
     let mut color_total_area: BTreeMap<[u8; 3], f64> = BTreeMap::new();
-
+    let mut color_islands: BTreeMap<[u8; 3], usize> = BTreeMap::new();
     for (i, s) in planar.shapes.iter().enumerate() {
-        let a = shape_area_mm2(s);
-        let is_top_detail = matches!(s.geometry, Geometry::Stroke { .. })
-            || s.id.starts_with("edge_")
-            || s.id.contains("border")
-            || a < 2.2;
-        if is_top_detail {
-            tier_b_indices.push(i);
-        } else {
-            let c = effective_color(s);
-            tier_a_by_color.entry(c).or_default().push(i);
-            color_first_pos.entry(c).or_insert(i);
-            *color_total_area.entry(c).or_default() += a;
+        if s.params.kind == Some(Kind::Skip) || is_border[i] {
+            continue;
         }
+        let c = effective_color(s);
+        color_first_pos.entry(c).or_insert(i);
+        *color_total_area.entry(c).or_default() += shape_area_mm2(s);
+        *color_islands.entry(c).or_default() += shape_outer_island_count(s);
     }
-    if tier_a_by_color.len() < 2 {
+    if color_total_area.len() < 2 {
         return Vec::new();
     }
 
-    let colors_vec: Vec<[u8; 3]> = tier_a_by_color.keys().copied().collect();
-    let island_count = |c: &[u8; 3]| -> usize {
-        tier_a_by_color
-            .get(c)
-            .map(|list| {
-                list.iter()
-                    .map(|&idx| shape_outer_island_count(&planar.shapes[idx]))
-                    .sum::<usize>()
-            })
-            .unwrap_or(0)
-    };
+    let colors_vec: Vec<[u8; 3]> = color_total_area.keys().copied().collect();
+    let island_count = |c: &[u8; 3]| -> usize { color_islands.get(c).copied().unwrap_or(0) };
 
     let mut order_patch_first = colors_vec.clone();
     order_patch_first.sort_by(|a, b| {
@@ -592,39 +598,19 @@ fn build_planar_finalists(
         ("平面分区按色归并", order_grouped_orig),
     ];
 
-    let mut seen_orders: HashSet<Vec<[u8; 3]>> = HashSet::new();
+    let mut seen_perms: HashSet<Vec<usize>> = HashSet::new();
     let mut scored: Vec<(usize, usize, Document, &'static str)> = Vec::new();
 
     for (label, col_order) in candidates {
-        if !seen_orders.insert(col_order.clone()) {
+        let color_rank: HashMap<[u8; 3], usize> = col_order
+            .iter()
+            .enumerate()
+            .map(|(r, &c)| (c, r))
+            .collect();
+        let perm = topo_sort_by_color_preference(&planar, &adj, &in_deg, &is_border, &color_rank);
+        if !seen_perms.insert(perm.clone()) {
             continue;
         }
-        let mut perm: Vec<usize> = Vec::with_capacity(planar.shapes.len());
-        for c in &col_order {
-            if let Some(list) = tier_a_by_color.get(c) {
-                perm.extend(list.iter().copied());
-            }
-        }
-        let mut tier_b_non_border: Vec<usize> = Vec::new();
-        let mut tier_b_borders: Vec<usize> = Vec::new();
-        for &i in &tier_b_indices {
-            let s = &planar.shapes[i];
-            if s.id.starts_with("edge_") || s.id.contains("border") {
-                tier_b_borders.push(i);
-            } else {
-                tier_b_non_border.push(i);
-            }
-        }
-        tier_b_non_border.sort_by_key(|&i| {
-            let c = effective_color(&planar.shapes[i]);
-            (
-                if col_order.last() == Some(&c) { 0usize } else { 1usize },
-                c,
-                i,
-            )
-        });
-        perm.extend(tier_b_non_border);
-        perm.extend(tier_b_borders);
 
         let mut cand = planar.clone();
         reorder_shapes_by_perm(&mut cand, &perm);
@@ -639,6 +625,281 @@ fn build_planar_finalists(
         .take(max_finalists)
         .map(|(_, _, doc, label)| (doc, label))
         .collect()
+}
+
+/// Exact post-carve occlusion DAG: adds directed edge `i -> j` (for `i < j`)
+/// whenever shape `i` still physically overlaps shape `j` after carving, or
+/// whenever `j` is an outer border wrapping interior shape `i`.
+/// Guaranteed acyclic because every edge goes strictly from lower index to higher index.
+fn build_post_carve_occlusion_dag(doc: &Document) -> (Vec<Vec<usize>>, Vec<usize>, Vec<bool>) {
+    let m = doc.shapes.len();
+    let boxes: Vec<Bounds> = doc.shapes.iter().map(shape_bounds).collect();
+    let areas: Vec<f64> = doc.shapes.iter().map(shape_area_mm2).collect();
+    let is_border: Vec<bool> = doc
+        .shapes
+        .iter()
+        .map(|s| s.id.starts_with("edge_") || s.id.contains("border"))
+        .collect();
+
+    let mut adj = vec![Vec::new(); m];
+    let mut in_deg = vec![0usize; m];
+
+    for i in 0..m {
+        if doc.shapes[i].params.kind == Some(Kind::Skip) {
+            continue;
+        }
+        for j in (i + 1)..m {
+            if doc.shapes[j].params.kind == Some(Kind::Skip) {
+                continue;
+            }
+            let must_precede = if is_border[j] && !is_border[i] {
+                true
+            } else if !bboxes_within(boxes[i], boxes[j], 0.5) {
+                false
+            } else {
+                shapes_still_occlude(&doc.shapes[i], &doc.shapes[j], areas[j])
+            };
+            if must_precede {
+                adj[i].push(j);
+                in_deg[j] += 1;
+            }
+        }
+    }
+    (adj, in_deg, is_border)
+}
+
+/// True if earlier shape `lower` still significantly overlaps later shape `upper`
+/// after planar carving, meaning swapping them would bury `upper` under `lower`.
+fn shapes_still_occlude(lower: &Shape, upper: &Shape, upper_area_mm2: f64) -> bool {
+    match (&lower.geometry, &upper.geometry) {
+        (
+            Geometry::Fill {
+                rings: lr,
+                rule: lrule,
+            },
+            Geometry::Fill {
+                rings: ur,
+                rule: urule,
+            },
+        ) => {
+            if lr.is_empty() || ur.is_empty() || upper_area_mm2 <= 1e-4 {
+                return false;
+            }
+            let shared = boolean::pathfinder(
+                &[(lr.clone(), *lrule), (ur.clone(), *urule)],
+                PathOp::Intersect,
+            );
+            let overlap_mm2: f64 = shared.iter().map(|r| boolean::ring_area(r) / 100.0).sum();
+            // A cleanly carved fill only shares a thin ~0.45 mm pull-comp seam rim (< 22% of
+            // a broad patch). Anything >= 22% (e.g. uncarved thin veins, narrow details, or
+            // intentionally stacked fills) is a real occlusion dependency!
+            overlap_mm2 >= 0.25 && (overlap_mm2 / upper_area_mm2) >= 0.22
+        }
+        (Geometry::Fill { rings, rule }, Geometry::Stroke { lines, .. }) => {
+            stroke_hits_fill(lines, rings, *rule)
+        }
+        (Geometry::Stroke { lines, .. }, Geometry::Fill { rings, rule }) => {
+            stroke_hits_fill(lines, rings, *rule)
+        }
+        (Geometry::Stroke { lines: la, .. }, Geometry::Stroke { lines: lb, .. }) => {
+            strokes_near_each_other(la, lb, 6.0)
+        }
+    }
+}
+
+fn stroke_hits_fill(lines: &[(Polyline, bool)], rings: &[Polyline], rule: FillRule) -> bool {
+    for (pts, _) in lines {
+        if pts.is_empty() {
+            continue;
+        }
+        let step = (pts.len() / 24).max(1);
+        for (k, &p) in pts.iter().enumerate() {
+            if k % step == 0 && point_inside(rings, rule, p) {
+                return true;
+            }
+            if k + 1 < pts.len() && k % step == 0 {
+                let mid = P::new(0.5 * (p.x + pts[k + 1].x), 0.5 * (p.y + pts[k + 1].y));
+                if point_inside(rings, rule, mid) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn strokes_near_each_other(
+    la: &[(Polyline, bool)],
+    lb: &[(Polyline, bool)],
+    tol_u: f64,
+) -> bool {
+    let tol2 = tol_u * tol_u;
+    for (pa, _) in la {
+        let sa = (pa.len() / 20).max(1);
+        for &a in pa.iter().step_by(sa) {
+            for (pb, _) in lb {
+                let sb = (pb.len() / 20).max(1);
+                for &b in pb.iter().step_by(sb) {
+                    let dx = a.x - b.x;
+                    let dy = a.y - b.y;
+                    if dx * dx + dy * dy <= tol2 {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Kahn priority topological sort: emits a permutation strictly respecting every
+/// occlusion edge `i -> j` while greedily keeping same-color blocks contiguous
+/// and following the candidate's `color_rank` preference.
+fn topo_sort_by_color_preference(
+    doc: &Document,
+    adj: &[Vec<usize>],
+    initial_in_deg: &[usize],
+    is_border: &[bool],
+    color_rank: &HashMap<[u8; 3], usize>,
+) -> Vec<usize> {
+    let m = doc.shapes.len();
+    let mut in_deg = initial_in_deg.to_vec();
+    let mut ready: Vec<usize> = (0..m).filter(|&i| in_deg[i] == 0).collect();
+    let mut perm = Vec::with_capacity(m);
+    let mut last_color: Option<[u8; 3]> = None;
+
+    while !ready.is_empty() {
+        let best_pos = ready
+            .iter()
+            .enumerate()
+            .min_by_key(|&(_, &u)| {
+                let c = effective_color(&doc.shapes[u]);
+                let same_color_pen = if last_color == Some(c) { 0usize } else { 1usize };
+                let rank = color_rank.get(&c).copied().unwrap_or(usize::MAX / 2);
+                (is_border[u], same_color_pen, rank, u)
+            })
+            .map(|(pos, _)| pos)
+            .unwrap();
+        let u = ready.swap_remove(best_pos);
+        perm.push(u);
+        if doc.shapes[u].params.kind != Some(Kind::Skip) {
+            last_color = Some(effective_color(&doc.shapes[u]));
+        }
+        for &v in &adj[u] {
+            in_deg[v] -= 1;
+            if in_deg[v] == 0 {
+                ready.push(v);
+            }
+        }
+    }
+    perm
+}
+
+/// Ultra-fast (~0.2 ms) top-surface visible color rasterizer over final stitched
+/// `Design.blocks` in exact sewing order. Used as a first-principles physical
+/// conservation gate so NO route/reorder optimization can silently bury an
+/// existing thread color underneath a later-sewn fill.
+pub fn visible_color_pixels(design: &Design, grid_size: usize) -> BTreeMap<[u8; 3], usize> {
+    let b = design.bounds();
+    if b.is_empty() || grid_size < 16 {
+        return BTreeMap::new();
+    }
+    let span = b.width().max(b.height()).max(1.0);
+    let scale = (grid_size as f64 - 2.0) / span;
+    let mm_per_px = (span / 10.0) / (grid_size as f64 - 2.0);
+    // Physical 40wt thread radius (~0.22 mm) in raster pixels.
+    let rad = ((0.22 / mm_per_px).ceil() as isize).clamp(0, 2);
+    let w = grid_size;
+    let h = grid_size;
+    let mut canvas: Vec<Option<[u8; 3]>> = vec![None; w * h];
+
+    let to_px = |p: P| -> (isize, isize) {
+        (
+            ((p.x - b.min.x) * scale).round() as isize + 1,
+            ((p.y - b.min.y) * scale).round() as isize + 1,
+        )
+    };
+    let mut stamp = |cx: isize, cy: isize, col: [u8; 3]| {
+        for dy in -rad..=rad {
+            let yy = cy + dy;
+            if yy < 0 || yy >= h as isize {
+                continue;
+            }
+            let row = (yy as usize) * w;
+            for dx in -rad..=rad {
+                let xx = cx + dx;
+                if xx >= 0 && xx < w as isize {
+                    canvas[row + xx as usize] = Some(col);
+                }
+            }
+        }
+    };
+
+    for blk in &design.blocks {
+        let col = blk.color;
+        for run in &blk.runs {
+            if run.pts.len() < 2 {
+                continue;
+            }
+            for seg in run.pts.windows(2) {
+                let (x0, y0) = to_px(seg[0]);
+                let (x1, y1) = to_px(seg[1]);
+                let steps = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
+                for s in 0..=steps {
+                    let t = s as f64 / steps as f64;
+                    let cx = (x0 as f64 + (x1 - x0) as f64 * t).round() as isize;
+                    let cy = (y0 as f64 + (y1 - y0) as f64 * t).round() as isize;
+                    stamp(cx, cy, col);
+                }
+            }
+        }
+    }
+
+    let mut counts: BTreeMap<[u8; 3], usize> = BTreeMap::new();
+    for px in canvas.into_iter().flatten() {
+        *counts.entry(px).or_default() += 1;
+    }
+    counts
+}
+
+/// First-principles visual conservation gate: every distinct thread color that
+/// accounted for >= 0.5% of the visible stitched surface in `base` must retain
+/// at least 78% of its top-surface visible pixel coverage in `cand` — unless it
+/// was explicitly consolidated into a near-duplicate shade (`ΔE <= 32`) that is
+/// still visibly present in `cand`.
+pub fn preserves_visible_colors(base: &Design, cand: &Design) -> bool {
+    let base_cov = visible_color_pixels(base, 160);
+    let cand_cov = visible_color_pixels(cand, 160);
+    let base_tot: usize = base_cov.values().sum();
+    if base_tot < 20 {
+        return true;
+    }
+    let cand_present: HashSet<[u8; 3]> = cand.blocks.iter().map(|b| b.color).collect();
+    for (col, &base_px) in &base_cov {
+        if base_px < 10 || (base_px as f64 / base_tot as f64) < 0.005 {
+            continue;
+        }
+        if cand_present.contains(col) {
+            let cand_px = cand_cov.get(col).copied().unwrap_or(0);
+            if cand_px * 100 < base_px * 78 {
+                return false;
+            }
+        } else {
+            // If a color vanished completely (0 stitches / 0 visible pixels), only
+            // allow it when a near-duplicate shade exists in `cand` (legitimate
+            // `consolidate_for_low_trims` color merge). A distinct color disappearing
+            // means it was completely buried or carved away -> hard veto!
+            let merged_into_near_shade = cand_present.iter().any(|other| {
+                perceptual_distance(*col, *other) <= 32.0
+                    && (luma_rgb(*col) - luma_rgb(*other)).abs() <= 50.0
+                    && cand_cov.get(other).copied().unwrap_or(0) >= base_px / 2
+            });
+            if !merged_into_near_shade {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Lossless Planarization + Industry "Patch-First Underpathing" (`先碎斑、后连通色藏底走线`):
@@ -698,6 +959,7 @@ pub fn planarize_and_patch_first(
         if c_stitches < (base_stitches as f64 * 0.55) as usize
             || c_exposed > base_exposed
             || c_peak > base_peak.max(8.5) + 1.8
+            || !preserves_visible_colors(&base_plan, &cand_plan)
         {
             continue;
         }
@@ -1256,35 +1518,18 @@ pub fn split_base_for_multineedle(
                 // fill shape (except possibly B if planarized/non-overlapping). Check true area
                 // overlap against intermediate shapes so we never bury visible foreground details!
                 let safe_order = a_idxs[..k].iter().all(|&ai| {
-                    let Geometry::Fill { rings: ra, rule: rla } = &doc.shapes[ai].geometry else {
-                        return false;
-                    };
-                    let ai_area = shape_area_mm2(&doc.shapes[ai]).max(0.1);
                     ((ai + 1)..=b_last).all(|mid| {
                         if move_set.contains(&mid) || doc.shapes[mid].params.hidden() {
                             return true;
                         }
-                        if !bboxes_within(boxes[ai], boxes[mid], 0.0) {
+                        if !bboxes_within(boxes[ai], boxes[mid], 0.5) {
                             return true;
                         }
-                        // Never move a fill ABOVE a tiny detail or stroke that sits inside it!
-                        if matches!(doc.shapes[mid].geometry, Geometry::Stroke { .. })
-                            || shape_area_mm2(&doc.shapes[mid]) < 2.2
-                        {
-                            return false;
-                        }
-                        if let Geometry::Fill { rings: rm, rule: rlm } = &doc.shapes[mid].geometry {
-                            let inter = boolean::pathfinder(
-                                &[(ra.clone(), *rla), (rm.clone(), *rlm)],
-                                PathOp::Intersect,
-                            );
-                            let inter_mm2: f64 =
-                                inter.iter().map(|r| boolean::ring_area(r) / 100.0).sum();
-                            // Allow tiny <= 0.35 mm pull-comp seam overlap, block real occlusion.
-                            inter_mm2 <= ai_area.min(shape_area_mm2(&doc.shapes[mid])) * 0.15
-                        } else {
-                            true
-                        }
+                        !shapes_still_occlude(
+                            &doc.shapes[ai],
+                            &doc.shapes[mid],
+                            shape_area_mm2(&doc.shapes[mid]),
+                        )
                     })
                 });
                 if !safe_order {
@@ -1310,8 +1555,11 @@ pub fn split_base_for_multineedle(
                 let cand_plan = plan_design_fast(&cand, extra_running_mm);
                 let c_trims = cand_plan.trim_count();
                 let c_blocks = cand_plan.blocks.len();
-                let extra_blocks = c_blocks.saturating_sub(base_blocks);
-                if c_trims + 4 * extra_blocks.max(1) > base_trims {
+                let base_cost =
+                    production_overhead_secs(base_trims, base_blocks, MachineClass::MultiNeedle);
+                let cand_cost =
+                    production_overhead_secs(c_trims, c_blocks, MachineClass::MultiNeedle);
+                if cand_cost >= base_cost - 1.0 {
                     continue;
                 }
                 if exposed_count(&cand_plan) > base_exp {
@@ -1323,10 +1571,10 @@ pub fn split_base_for_multineedle(
                 if cand_plan.stitch_count() < (base_stitches as f64 * 0.90) as usize {
                     continue;
                 }
-                if best
-                    .as_ref()
-                    .is_none_or(|(_, bt, bb)| (c_trims, c_blocks) < (*bt, *bb))
-                {
+                if best.as_ref().is_none_or(|(_, bt, bb)| {
+                    production_overhead_secs(c_trims, c_blocks, MachineClass::MultiNeedle)
+                        < production_overhead_secs(*bt, *bb, MachineClass::MultiNeedle)
+                }) {
                     best = Some((cand, c_trims, c_blocks));
                 }
             }
@@ -1396,25 +1644,22 @@ pub fn polish_zero_trim_routes(
     struct BracketEntry {
         doc: Document,
         label: String,
-        is_multineedle: bool,
     }
     let mut bracket: Vec<BracketEntry> = vec![BracketEntry {
         doc: doc.clone(),
         label: String::new(),
-        is_multineedle: false,
     }];
 
+    // First-principles separation of concerns:
+    // Stage 5 is a PURE physical routing & lossless geometry optimizer. It NEVER
+    // silently merges thread colors, deletes speckles, or flattens feathered
+    // layered blends (`allow_layered_conversion = false`) behind the Chief
+    // Digitizer's back! Semantic color/style decisions belong strictly to Stage 3/4.
     let fast_base_trims = plan_design_fast(doc, extra_mm).trim_count();
-    if fast_base_trims > 9 {
-        let mut cons_doc = doc.clone();
-        let cons_notes = consolidate_for_low_trims(&mut cons_doc, target_single_digit);
-        let mut planar_finalists =
-            build_planar_finalists(&cons_doc, extra_mm, target_single_digit, 2);
-        // Also try planarizing without aggressive consolidation if consolidation changed shapes,
-        // or if heavy feathering was skipped with `allow_layered_conversion=false`.
-        if planar_finalists.is_empty() && target_single_digit {
-            planar_finalists = build_planar_finalists(doc, extra_mm, false, 1);
-        }
+    if fast_base_trims > 3 {
+        let mut united_doc = doc.clone();
+        let united_count = unite_touching_same_color_fills(&mut united_doc, 3.5);
+        let planar_finalists = build_planar_finalists(&united_doc, extra_mm, false, 2);
         for (mut fdoc, flabel) in planar_finalists {
             let skel_n =
                 skeletonize_thin_outlines_to_strokes(&mut fdoc, extra_mm, target_single_digit);
@@ -1425,15 +1670,13 @@ pub fn polish_zero_trim_routes(
             bracket.push(BracketEntry {
                 doc: fdoc,
                 label: desc,
-                is_multineedle: false,
             });
         }
-        if !cons_notes.is_empty() {
-            let _ = skeletonize_thin_outlines_to_strokes(&mut cons_doc, extra_mm, target_single_digit);
+        if united_count > 0 {
+            let _ = skeletonize_thin_outlines_to_strokes(&mut united_doc, extra_mm, target_single_digit);
             bracket.push(BracketEntry {
-                doc: cons_doc,
-                label: cons_notes.join("；"),
-                is_multineedle: false,
+                doc: united_doc,
+                label: format!("合并 {united_count} 组相邻同色色块"),
             });
         }
     }
@@ -1445,7 +1688,6 @@ pub fn polish_zero_trim_routes(
             bracket.push(BracketEntry {
                 doc: mn_doc,
                 label: n,
-                is_multineedle: true,
             });
         }
     }
@@ -1467,7 +1709,8 @@ pub fn polish_zero_trim_routes(
     };
 
     // Slot 0 is the exact verified baseline; adopt a finalist ONLY if it passes ALL
-    // strict full-plan guardrails (stitches, zero exposed regression, density, trims/blocks).
+    // physical guardrails (stitches, zero exposed regression, density, visible color
+    // conservation) AND strictly improves total physical production overhead time!
     let base_trims = plans[0].trim_count();
     let base_blocks = plans[0].blocks.len();
     let base_exp = exposed_count(&plans[0]);
@@ -1475,7 +1718,8 @@ pub fn polish_zero_trim_routes(
     let base_stitches = plans[0].stitch_count();
 
     let mut winner_idx = 0usize;
-    let mut best_key = (base_trims, base_blocks);
+    let mut best_cost = production_overhead_secs(base_trims, base_blocks, machine_class);
+    let mut best_trims = base_trims;
     for idx in 1..bracket.len() {
         let p = &plans[idx];
         let c_trims = p.trim_count();
@@ -1489,17 +1733,14 @@ pub fn polish_zero_trim_routes(
         if DensityGrid::of(p).peak() > base_peak.max(8.5) + 1.8 {
             continue;
         }
-        if bracket[idx].is_multineedle {
-            let extra_blocks = c_blocks.saturating_sub(base_blocks);
-            if c_trims + 4 * extra_blocks.max(1) > base_trims {
-                continue;
-            }
+        if !preserves_visible_colors(&plans[0], p) {
+            continue;
         }
-        let strictly_better =
-            c_trims < best_key.0 || (c_trims == best_key.0 && c_blocks < best_key.1);
-        if strictly_better {
+        let c_cost = production_overhead_secs(c_trims, c_blocks, machine_class);
+        if c_cost + 0.1 < best_cost || ((c_cost - best_cost).abs() <= 0.1 && c_trims < best_trims) {
             winner_idx = idx;
-            best_key = (c_trims, c_blocks);
+            best_cost = c_cost;
+            best_trims = c_trims;
         }
     }
 
