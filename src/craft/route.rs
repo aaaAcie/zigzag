@@ -125,6 +125,10 @@ fn plan_design_fast(doc: &Document, extra_running_mm: f64) -> Design {
     options.angle_route_window_deg = 0.0;
     if extra_running_mm.is_finite() && extra_running_mm > 0.0 {
         options.retrace_limit = extra_running_mm.clamp(0.0, 25.0) * 10.0;
+        // Connected holed Tatami fills route internally with 0 trims via
+        // multi-ring edge-walk in full optimization; enable it during fast
+        // candidate ranking so patch-first carved bases are scored accurately.
+        options.fill_edge_walk_internal = (0..doc.shapes.len()).collect();
     }
     let (fg_plan, _) = design::guarded_fill_graph(&doc.name, &doc.shapes, &options);
     fg_plan

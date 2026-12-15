@@ -6301,8 +6301,12 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                                 )
                             })
                             .as_ref()
-                        && let Some(mut way) =
-                            rails.route(prev, start, opt.retrace_limit, opt.max_jump_no_trim)
+                        && let Some(mut way) = rails.route(
+                            prev,
+                            start,
+                            opt.retrace_limit.max(opt.travel_route),
+                            opt.max_jump_no_trim,
+                        )
                     {
                         way.pop();
                         if !way.is_empty() {

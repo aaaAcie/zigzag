@@ -29,6 +29,14 @@ pub(super) struct EdgeRails {
     narrow: Vec<Polyline>,
     narrow_inset: f64,
     bounds: Bounds,
+    multi_graph: std::cell::OnceCell<Option<MultiRingGraph>>,
+}
+
+struct MultiRingGraph {
+    pts: Vec<P>,
+    /// `(neighbor, weighted_cost)`
+    edges: Vec<Vec<(usize, f64)>>,
+    inset: f64,
 }
 
 impl EdgeRails {
@@ -78,6 +86,7 @@ impl EdgeRails {
             narrow,
             narrow_inset,
             bounds,
+            multi_graph: std::cell::OnceCell::new(),
         })
     }
 
@@ -145,7 +154,268 @@ impl EdgeRails {
                 break;
             }
         }
-        best.map(|(_, path)| path)
+        if let Some((_, path)) = best {
+            return Some(path);
+        }
+        // Multi-ring fallback (e.g. Tatami fill with carved holes): route across
+        // outer rim + hole rims via shortest interior bridges so any connected
+        // holed fill can sew with 0 internal trims.
+        self.route_multi_ring(from, to, limit, hop)
+    }
+
+    fn build_multi_ring_graph(&self) -> Option<MultiRingGraph> {
+        let (rings, inset) = if self.primary.len() >= 2 {
+            (&self.primary[..], self.primary_inset)
+        } else if self.narrow.len() >= 2 {
+            (&self.narrow[..], self.narrow_inset)
+        } else {
+            return None;
+        };
+
+        let mut pts: Vec<P> = Vec::new();
+        let mut edges: Vec<Vec<(usize, f64)>> = Vec::new();
+        let mut ring_ranges: Vec<(usize, usize)> = Vec::new();
+
+        for ring in rings {
+            if ring.len() < 3 {
+                continue;
+            }
+            let mut closed = ring.clone();
+            closed.push(ring[0]);
+            let mut sampled = resample_keep_corners(&closed, STEP_LEN);
+            if sampled.len() >= 2 && sampled.first() == sampled.last() {
+                sampled.pop();
+            }
+            if sampled.len() < 3 {
+                continue;
+            }
+            let base = pts.len();
+            let m = sampled.len();
+            for &q in &sampled {
+                pts.push(q);
+                edges.push(Vec::new());
+            }
+            for k in 0..m {
+                let u = base + k;
+                let v = base + (k + 1) % m;
+                if self.contains_segment(pts[u], pts[v]) {
+                    let w = pts[u].dist(pts[v]);
+                    edges[u].push((v, w));
+                    edges[v].push((u, w));
+                }
+            }
+            ring_ranges.push((base, base + m));
+        }
+
+        if ring_ranges.len() < 2 {
+            return None;
+        }
+
+        // Connect distinct rings (outer <-> hole, hole <-> hole) via shortest
+        // valid interior bridges. Weight 2.5x encourages hugging edges/hole rims
+        // and only crossing narrow necks between rings when necessary.
+        const BRIDGE_WEIGHT: f64 = 2.5;
+        let mut cands: Vec<(f64, usize, usize)> = Vec::new();
+        for ra in 0..ring_ranges.len() {
+            let (a0, a1) = ring_ranges[ra];
+            for rb in (ra + 1)..ring_ranges.len() {
+                let (b0, b1) = ring_ranges[rb];
+                cands.clear();
+                for u in a0..a1 {
+                    let pu = pts[u];
+                    for v in b0..b1 {
+                        let d2 = (pu.x - pts[v].x).powi(2) + (pu.y - pts[v].y).powi(2);
+                        cands.push((d2, u, v));
+                    }
+                }
+                let take = cands.len().min(24);
+                if take == 0 {
+                    continue;
+                }
+                if take < cands.len() {
+                    cands.select_nth_unstable_by(take - 1, |x, y| x.0.total_cmp(&y.0));
+                    cands.truncate(take);
+                }
+                cands.sort_by(|x, y| x.0.total_cmp(&y.0));
+
+                let mut accepted: Vec<(usize, usize)> = Vec::new();
+                for &(d2, u, v) in &cands {
+                    if accepted.len() >= 2 {
+                        break;
+                    }
+                    if accepted.iter().any(|&(au, av)| {
+                        pts[u].dist(pts[au]) < STEP_LEN * 2.0
+                            && pts[v].dist(pts[av]) < STEP_LEN * 2.0
+                    }) {
+                        continue;
+                    }
+                    if self.contains_segment(pts[u], pts[v]) {
+                        let w = d2.sqrt() * BRIDGE_WEIGHT;
+                        edges[u].push((v, w));
+                        edges[v].push((u, w));
+                        accepted.push((u, v));
+                    }
+                }
+            }
+        }
+
+        Some(MultiRingGraph { pts, edges, inset })
+    }
+
+    fn route_multi_ring(&self, from: P, to: P, limit: f64, hop: f64) -> Option<Polyline> {
+        let graph = self
+            .multi_graph
+            .get_or_init(|| self.build_multi_ring_graph())
+            .as_ref()?;
+        let n = graph.pts.len();
+        if n == 0 {
+            return None;
+        }
+        const BRIDGE_WEIGHT: f64 = 2.5;
+        let attach = graph.inset + hop.max(5.0);
+        let start_node = n;
+        let goal_node = n + 1;
+
+        let mut start_edges: Vec<(usize, f64)> = Vec::new();
+        let mut goal_edges: Vec<(usize, f64)> = Vec::new();
+        let mut far_start: Vec<(f64, usize)> = Vec::new();
+        let mut far_goal: Vec<(f64, usize)> = Vec::new();
+
+        for (u, &pu) in graph.pts.iter().enumerate() {
+            let df = from.dist(pu);
+            if df <= attach {
+                if self.contains_segment(from, pu) {
+                    start_edges.push((u, df));
+                }
+            } else if df <= limit * 0.5 {
+                far_start.push((df, u));
+            }
+            let dt = pu.dist(to);
+            if dt <= attach {
+                if self.contains_segment(pu, to) {
+                    goal_edges.push((u, dt));
+                }
+            } else if dt <= limit * 0.5 {
+                far_goal.push((dt, u));
+            }
+        }
+
+        if start_edges.len() < 2 && !far_start.is_empty() {
+            far_start.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut added = 0;
+            for (d, u) in far_start.into_iter().take(16) {
+                if self.contains_segment(from, graph.pts[u]) {
+                    start_edges.push((u, d * BRIDGE_WEIGHT));
+                    added += 1;
+                    if added >= 4 {
+                        break;
+                    }
+                }
+            }
+        }
+        if goal_edges.len() < 2 && !far_goal.is_empty() {
+            far_goal.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut added = 0;
+            for (d, u) in far_goal.into_iter().take(16) {
+                if self.contains_segment(graph.pts[u], to) {
+                    goal_edges.push((u, d * BRIDGE_WEIGHT));
+                    added += 1;
+                    if added >= 4 {
+                        break;
+                    }
+                }
+            }
+        }
+        if start_edges.is_empty() || goal_edges.is_empty() {
+            return None;
+        }
+
+        // Index goal weights by vertex for O(1) lookup during Dijkstra.
+        let mut to_goal = vec![f64::INFINITY; n];
+        for (u, w) in goal_edges {
+            if w < to_goal[u] {
+                to_goal[u] = w;
+            }
+        }
+
+        let max_weighted = limit * BRIDGE_WEIGHT;
+        let mut dist = vec![f64::INFINITY; n + 2];
+        let mut prev: Vec<Option<usize>> = vec![None; n + 2];
+        let mut heap: BinaryHeap<(Reverse<u64>, usize)> = BinaryHeap::new();
+        dist[start_node] = 0.0;
+        heap.push((Reverse(0), start_node));
+
+        while let Some((Reverse(cost_bits), u)) = heap.pop() {
+            let cost = f64::from_bits(cost_bits);
+            if cost > dist[u] || cost > max_weighted {
+                continue;
+            }
+            if u == goal_node {
+                break;
+            }
+            if u == start_node {
+                for &(v, w) in &start_edges {
+                    let next = cost + w;
+                    if next < dist[v] && next <= max_weighted {
+                        dist[v] = next;
+                        prev[v] = Some(u);
+                        heap.push((Reverse(next.to_bits()), v));
+                    }
+                }
+            } else {
+                if to_goal[u].is_finite() {
+                    let next = cost + to_goal[u];
+                    if next < dist[goal_node] && next <= max_weighted {
+                        dist[goal_node] = next;
+                        prev[goal_node] = Some(u);
+                        heap.push((Reverse(next.to_bits()), goal_node));
+                    }
+                }
+                for &(v, w) in &graph.edges[u] {
+                    let next = cost + w;
+                    if next < dist[v] && next <= max_weighted {
+                        dist[v] = next;
+                        prev[v] = Some(u);
+                        heap.push((Reverse(next.to_bits()), v));
+                    }
+                }
+            }
+        }
+
+        if !dist[goal_node].is_finite() {
+            return None;
+        }
+
+        let mut chain = Vec::new();
+        let mut cur = goal_node;
+        while cur != start_node {
+            chain.push(cur);
+            cur = prev[cur]?;
+        }
+        chain.reverse();
+
+        // Build running-stitch polyline with every hop <= STEP_LEN (2.5 mm).
+        let mut raw = Vec::with_capacity(chain.len() + 1);
+        raw.push(from);
+        for node in chain {
+            raw.push(if node == goal_node {
+                to
+            } else {
+                graph.pts[node]
+            });
+        }
+        let mut way = resample_keep_corners(&raw, STEP_LEN);
+        if !way.is_empty() && way[0].dist(from) <= 1e-6 {
+            way.remove(0);
+        }
+        if way.is_empty() {
+            return None;
+        }
+        if way.last().is_none_or(|p| p.dist(to) > 1e-6) {
+            way.push(to);
+        }
+        let total = from.dist(way[0]) + polyline_length(&way);
+        (total <= limit).then_some(way)
     }
 
     fn active_rings(&self) -> (&[Polyline], f64) {
@@ -480,6 +750,57 @@ mod tests {
         assert!(
             !path.iter().any(|p| p.x > 63.0 && p.x < 117.0 && p.y > 63.0),
             "edge walk must never enter the open notch"
+        );
+    }
+
+    #[test]
+    fn multi_ring_edge_walk_bridges_hole_to_hole_and_outer_to_hole_without_entering_holes() {
+        // 30 mm x 20 mm Tatami rectangle with two 6 mm x 6 mm carved holes (EvenOdd).
+        let outer = vec![
+            P::new(0.0, 0.0),
+            P::new(300.0, 0.0),
+            P::new(300.0, 200.0),
+            P::new(0.0, 200.0),
+        ];
+        let hole_a = vec![
+            P::new(60.0, 70.0),
+            P::new(120.0, 70.0),
+            P::new(120.0, 130.0),
+            P::new(60.0, 130.0),
+        ];
+        let hole_b = vec![
+            P::new(180.0, 70.0),
+            P::new(240.0, 70.0),
+            P::new(240.0, 130.0),
+            P::new(180.0, 130.0),
+        ];
+        let rails = EdgeRails::from_area(&[outer, hole_a, hole_b], FillRule::EvenOdd).unwrap();
+        let in_hole = |p: P| {
+            (p.x > 62.0 && p.x < 118.0 && p.y > 72.0 && p.y < 128.0)
+                || (p.x > 182.0 && p.x < 238.0 && p.y > 72.0 && p.y < 128.0)
+        };
+
+        // Case 1: hole A rim -> hole B rim
+        let from_a = P::new(58.0, 100.0);
+        let to_b = P::new(242.0, 100.0);
+        let path_ab = rails
+            .route(from_a, to_b, 400.0, 10.0)
+            .expect("hole-to-hole edge walk must find an interior route");
+        assert_eq!(path_ab.last(), Some(&to_b));
+        assert!(
+            !path_ab.iter().any(|&p| in_hole(p)),
+            "hole-to-hole path must stay outside both carved holes"
+        );
+
+        // Case 2: outer boundary -> hole B rim
+        let from_outer = P::new(5.0, 100.0);
+        let path_ob = rails
+            .route(from_outer, to_b, 400.0, 10.0)
+            .expect("outer-to-hole edge walk must find an interior route");
+        assert_eq!(path_ob.last(), Some(&to_b));
+        assert!(
+            !path_ob.iter().any(|&p| in_hole(p)),
+            "outer-to-hole path must stay outside both carved holes"
         );
     }
 }
