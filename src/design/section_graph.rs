@@ -328,10 +328,10 @@ pub(super) fn underpath_first(
 ) -> Order {
     let mut incumbent = replay(pieces, &order);
     let remaining = incumbent.iter().filter(|&&k| k > 0).count();
-    if order.len() > 96 || remaining == 0 {
+    if order.len() > 220 || remaining == 0 {
         return order;
     }
-    for _ in 0..remaining.min(8) {
+    for _ in 0..remaining.min(20) {
         let mut trials = Vec::new();
         for (i, &host) in order.iter().enumerate() {
             let line = oriented(pieces, host);

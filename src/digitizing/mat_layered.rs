@@ -1205,7 +1205,10 @@ pub(super) fn mat_layered_svg(
             let t = (next - prev).norm();
             let nrm = P::new(-t.y, t.x);
             let mut found = None;
-            for &d_mm in &[1.2, 1.8, 0.7] {
+            // Probe closest to the real outer rim first (0.45 mm) so a ~1 mm colored
+            // rim (like a yellow-green leaf edge) is sampled accurately instead of
+            // jumping straight past it into the darker leaf interior!
+            for &d_mm in &[0.45, 0.85, 1.3] {
                 let d_px = d_mm * px_per_mm;
                 if let Some(c) = sample_rim_color(curr.x + nrm.x * d_px, curr.y + nrm.y * d_px) {
                     found = Some(c);
