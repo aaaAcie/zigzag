@@ -382,6 +382,10 @@ fn repair_cross_region_cuts(
                 // this connection. A used border is not future cover.
                 let z = zone.as_ref()?;
                 let later = best.sew_order.iter().position(|&i| i == b)?;
+                // A future satin border/midrib (`sew_order[later + 1..]`) completely
+                // buries the running stitch underneath itself, so it can safely serve
+                // as a ring-road around deep lobe clefts up to 60 mm with 0 exposed travel.
+                let corridor_limit = options.retrace_limit.max(600.0);
                 best.sew_order[later + 1..]
                     .iter()
                     .flat_map(|&i| &corridors[i])
@@ -390,7 +394,7 @@ fn repair_cross_region_cuts(
                             z,
                             from,
                             to,
-                            options.retrace_limit,
+                            corridor_limit,
                             options.max_jump_no_trim,
                         )
                     })

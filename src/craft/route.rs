@@ -439,19 +439,18 @@ fn build_planar_finalists(
     }
 
     let mut planar = doc.clone();
-    planar.settings.remove_overlaps = true;
-    // First-principles fusion of Feathering + Patch-First Underpathing:
-    // NEVER wipe `feather` to 0.0! Keep Random Long-Short feathering alive (capped at
-    // 1.2 mm so teeth interlock softly across the seam overlap without opening bare cloth),
-    // so scattered patches sew FIRST (hiding travel under the later connected fills ->
-    // single-digit trims!) while keeping soft organic needle-painting edges!
+    // CRITICAL: `build_planar_finalists` already carves lower fills with exact
+    // pull-comp overlap rims! Leave `remove_overlaps = false` so `doc.plan()`
+    // NEVER double-carves shapes in the reverse order after topological reordering
+    // (double-carving opens bare-cloth moats between adjacent fills!).
+    planar.settings.remove_overlaps = false;
+    // Planarized shapes have NO solid base underneath after carving, so inward
+    // row-end `feather` shrinkage would expose bare cloth — zero `feather` on
+    // carved planar finalists so every fill seals 100% onto its overlap rim!
     if has_heavy_feathering {
         for s in &mut planar.shapes {
-            if matches!(s.geometry, Geometry::Fill { .. })
-                && let Some(f) = s.params.feather
-                && f > 1.2
-            {
-                s.params.feather = Some(1.2);
+            if matches!(s.geometry, Geometry::Fill { .. }) {
+                s.params.feather = Some(0.0);
             }
         }
     }
@@ -480,8 +479,9 @@ fn build_planar_finalists(
         }
         if let Geometry::Fill { rings, rule } = &planar.shapes[i].geometry {
             let pull_mm = planar.shapes[i].params.pull.unwrap_or(0.20).clamp(0.15, 0.45);
-            let extra_overlap = if has_heavy_feathering { 0.35 } else { 0.25 };
-            let seam_inset_u = -((pull_mm + extra_overlap) * 10.0);
+            // Generous seam overlap (~0.60 mm per side) so carved neighbors lock tightly
+            // with zero bare-cloth cracks even after pull compensation.
+            let seam_inset_u = -((pull_mm + 0.40) * 10.0);
             let shrunk = boolean::offset(rings, *rule, seam_inset_u);
             if !shrunk.is_empty() {
                 inset_above[i] = Some(shrunk);
@@ -1150,6 +1150,19 @@ pub fn skeletonize_thin_outlines_to_strokes(
             continue;
         }
 
+        // Per-shape physical coverage conservation: a 40wt triple-run stroke has
+        // effective visual width ~0.65 mm. If replacing these specific Fill shapes
+        // with a centerline stroke loses > 30% of their own area, they are SOLID
+        // color patches (e.g. mottled white leaf spots), NOT hairline ink outlines!
+        let kept_len_mm: f64 = kept
+            .iter()
+            .map(|l| crate::geom::polyline_length(l) / 10.0)
+            .sum();
+        let stroke_cover_mm2 = kept_len_mm * 0.65;
+        if stroke_cover_mm2 < total_area_mm2 * 0.70 {
+            continue;
+        }
+
         let base_plan = plan_design_fast(doc, extra_running_mm);
         let base_trims = base_plan.trim_count();
         let base_exp = exposed_count(&base_plan);
@@ -1753,23 +1766,39 @@ pub fn polish_zero_trim_routes(
     let mut winner_idx = 0usize;
     let mut best_cost = production_overhead_secs(base_trims, base_blocks, machine_class);
     let mut best_trims = base_trims;
+    let debug_route = std::env::var_os("ZIGZAG_DEBUG_ROUTE").is_some();
+    if debug_route {
+        eprintln!(
+            "[route-debug] BASE: trims={base_trims} blocks={base_blocks} exp={base_exp} peak={base_peak:.2} st={base_stitches} cost={best_cost:.1}"
+        );
+    }
     for idx in 1..bracket.len() {
         let p = &plans[idx];
         let c_trims = p.trim_count();
         let c_blocks = p.blocks.len();
-        if p.stitch_count() < (base_stitches as f64 * 0.55) as usize {
-            continue;
-        }
-        if exposed_count(p) > base_exp {
-            continue;
-        }
-        if DensityGrid::of(p).peak() > base_peak.max(8.5) + 1.8 {
-            continue;
-        }
-        if !preserves_visible_colors(&plans[0], p) {
-            continue;
-        }
+        let c_exp = exposed_count(p);
+        let c_peak = DensityGrid::of(p).peak();
+        let c_st = p.stitch_count();
+        let c_vis = preserves_visible_colors(&plans[0], p);
         let c_cost = production_overhead_secs(c_trims, c_blocks, machine_class);
+        if debug_route {
+            eprintln!(
+                "[route-debug] CAND[{idx}] ({}): trims={c_trims} blocks={c_blocks} exp={c_exp} peak={c_peak:.2} st={c_st} vis={c_vis} cost={c_cost:.1}",
+                bracket[idx].label
+            );
+        }
+        if c_st < (base_stitches as f64 * 0.55) as usize {
+            continue;
+        }
+        if c_exp > base_exp {
+            continue;
+        }
+        if c_peak > base_peak.max(8.5) + 1.8 {
+            continue;
+        }
+        if !c_vis {
+            continue;
+        }
         if c_cost + 0.1 < best_cost || ((c_cost - best_cost).abs() <= 0.1 && c_trims < best_trims) {
             winner_idx = idx;
             best_cost = c_cost;

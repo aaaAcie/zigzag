@@ -370,8 +370,11 @@ impl Corridor {
         let entry = ports(from);
         let exit = ports(to);
         let n = self.points.len();
+        // A stitch touching the inner edge of a satin border lies `half_width` away
+        // from its centerline, so the physical attachment radius is `half_width + hop`.
+        let attach = self.half_width + hop;
         let reach = |a: P, b: P, budget: f64| {
-            if a.dist(b) <= hop.min(budget) {
+            if a.dist(b) <= attach.min(budget) {
                 Some(vec![b])
             } else {
                 zone.route(a, b, budget)
