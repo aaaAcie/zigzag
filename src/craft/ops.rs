@@ -203,6 +203,16 @@ fn apply_set_object(
                 changed_fields.push(format!("羽化={f:.1}mm"));
             }
         }
+        if let Some(v) = op.get("stagger") {
+            p.stagger = if v.is_null() {
+                None
+            } else {
+                v.as_u64().map(|n| (n as u32).clamp(2, 8))
+            };
+            if let Some(st) = p.stagger {
+                changed_fields.push(format!("错针周期={st}"));
+            }
+        }
         if let Some(v) = op.get("underlay") {
             p.underlay = if v.is_null() { None } else { v.as_bool() };
             if let Some(u) = p.underlay {
@@ -583,21 +593,12 @@ fn apply_add_border_satin(
         return Err("没有可用于生成外包边的填充区域".into());
     }
     let merged = boolean::union_normalized(&areas);
-    // Tight 0.055 mm simplification hugs curved silhouettes cleanly, and insetting the
-    // satin border centerline by ~22% of its width seats ~72% of the satin over the
-    // interior fill rim so curves NEVER expose a bare-cloth crescent inside the border.
+    // Tight 0.055 mm simplification hugs curved silhouettes cleanly. Seat the satin
+    // border centerline directly on the true outer silhouette (50% inside locking the
+    // fill, 50% outside enclosing the fill's pull-comp overhang & sharp convex tips)
+    // so neither bare-cloth inner gaps nor protruding outer fill edges can occur!
     let outer = boolean::simplify_rings(&merged, 0.55);
-    let base_rings = if outer.is_empty() { merged } else { outer };
-    let inset_d = -(width_mm * 10.0 * 0.22).clamp(1.5, 6.0);
-    let inset_rings = boolean::offset(&base_rings, FillRule::EvenOdd, inset_d);
-    let rings = if inset_rings
-        .iter()
-        .any(|r| boolean::ring_area(r) >= 400.0 && r.len() >= 3)
-    {
-        inset_rings
-    } else {
-        base_rings
-    };
+    let rings = if outer.is_empty() { merged } else { outer };
     // Keep only significant silhouette rings (area >= 4 mm² = 400 design units²).
     let sig: Vec<&Vec<P>> = rings
         .iter()
@@ -663,7 +664,7 @@ fn apply_add_border_satin(
                 d.push('Z');
                 let _ = writeln!(
                     body,
-                    r##"<path id="edge_craft_{k}_satin_s={spacing:.2}_pc=0_ul={ul}_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="{width_mm:.2}" stroke-linecap="round" stroke-linejoin="round"/>"##
+                    r##"<path id="edge_craft_{k}_satin_s={spacing:.2}_pc=0.12_ul={ul}_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="{width_mm:.2}" stroke-linecap="round" stroke-linejoin="round"/>"##
                 );
                 seg_count += 1;
             } else {
@@ -679,7 +680,7 @@ fn apply_add_border_satin(
                     }
                     let _ = writeln!(
                         body,
-                        r##"<path id="edge_craft_{k}_{a_idx}_satin_s={spacing:.2}_pc=0_ul={ul}_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="{width_mm:.2}" stroke-linecap="round" stroke-linejoin="round"/>"##
+                        r##"<path id="edge_craft_{k}_{a_idx}_satin_s={spacing:.2}_pc=0.12_ul={ul}_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="{width_mm:.2}" stroke-linecap="round" stroke-linejoin="round"/>"##
                     );
                     seg_count += 1;
                 }
@@ -696,7 +697,7 @@ fn apply_add_border_satin(
             d.push('Z');
             let _ = writeln!(
                 body,
-                r##"<path id="edge_craft_{k}_satin_s={spacing:.2}_pc=0_ul={ul}_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="{width_mm:.2}" stroke-linecap="round" stroke-linejoin="round"/>"##
+                r##"<path id="edge_craft_{k}_satin_s={spacing:.2}_pc=0.12_ul={ul}_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="{width_mm:.2}" stroke-linecap="round" stroke-linejoin="round"/>"##
             );
             seg_count += 1;
         }
@@ -857,12 +858,12 @@ fn apply_add_stroke_path(doc: &mut Document, op: &Value) -> Result<String, Strin
         )
     } else if tapered_satin {
         format!(
-            r##"<path id="craft_path_{seq}_satin_s={spacing:.2}_pc=0.10_ul=center_rails=1+2_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="0.5"/>"##
+            r##"<path id="craft_path_{seq}_satin_s={spacing:.2}_pc=0.18_ul=center_rails=1+2_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="0.5"/>"##
         )
     } else {
         let ul = if width_mm >= 2.2 { "center+contour" } else { "center" };
         format!(
-            r##"<path id="craft_path_{seq}_satin_s={spacing:.2}_pc=0.15_ul={ul}_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="{width_mm:.2}" stroke-linecap="round" stroke-linejoin="round"/>"##
+            r##"<path id="craft_path_{seq}_satin_s={spacing:.2}_pc=0.18_ul={ul}_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="{width_mm:.2}" stroke-linecap="round" stroke-linejoin="round"/>"##
         )
     };
 

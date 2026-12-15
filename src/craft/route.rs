@@ -2087,11 +2087,11 @@ fn is_thin_outline_fill(s: &Shape, aggressive: bool) -> bool {
         return false;
     }
     let est_w_mm = 2.0 * area_mm2 / perim_mm;
-    // Physical 40wt thread limit: only truly hairline strokes (<= 0.90 mm, ~2 thread
-    // diameters where Tatami fill cannot sew cleanly) qualify for skeletonization into
-    // a single-centerline run. Wider organic patches (1.0+ mm) stay solid fills!
-    let max_w = if aggressive { 0.95 } else { 0.85 };
-    if est_w_mm < 0.20 || est_w_mm > max_w {
+    // Coarse compute pre-filter only (skip broad fills > 4× thread diameter so Zhang-Suen
+    // isn't wasted on wide bodies). Actual acceptance is decided strictly by the physical
+    // `preserves_visible_colors` top-surface coverage conservation gate!
+    let _ = aggressive;
+    if est_w_mm < 0.20 || est_w_mm > 1.60 {
         return false;
     }
     // Slender elongation check: a circle has perim/w = 2*pi ≈ 6.28; true outline ribbons >= 14.

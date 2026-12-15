@@ -1112,6 +1112,9 @@ pub fn refine_document(req: &RefineRequest) -> Result<RefineResult> {
         doc.settings.fabric = fab.id.to_string();
     }
     doc.settings.cloth = req.cloth;
+    // Physical 40wt thread diameter is ~0.40 mm; default minimum stitch floor 0.5 mm
+    // prevents needle-hole stacking, thread breaks, and fabric tearing.
+    doc.settings.min_stitch_mm = doc.settings.min_stitch_mm.max(0.5);
     let _ = doc.sync();
 
     let before_design = route::plan_design_optimized(&doc, 14.0);
@@ -1661,6 +1664,9 @@ fn apply_document_target_settings(doc: &mut Document, req: &AutoDigitizeRequest)
         doc.settings.fabric = fab.id.to_string();
     }
     doc.settings.cloth = req.cloth;
+    // Physical 40wt thread diameter is ~0.40 mm; default minimum stitch floor 0.5 mm
+    // prevents needle-hole stacking, thread breaks, and fabric tearing.
+    doc.settings.min_stitch_mm = doc.settings.min_stitch_mm.max(0.5);
     let _ = doc.sync();
 }
 

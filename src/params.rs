@@ -213,6 +213,8 @@ pub struct Params {
     /// Indents each row end organically to create soft long-and-short
     /// needle-painting blends without hard jigsaw seams.
     pub feather: Option<f64>,
+    /// Tatami row stagger cycle (2..=8, default 4; 3=silky/knit, 4=twill, 5-6=coarse).
+    pub stagger: Option<u32>,
     /// A motif (see [`crate::stitch::motif`]): its lines, mm, each a list
     /// of points; laid out from their top-left corner. On a fill, a
     /// patterned fill; on a motif fill, what's repeated. `motif=X:Y+X:Y`,
@@ -396,6 +398,9 @@ impl Params {
     pub fn fill_feather(&self) -> f64 {
         self.feather.unwrap_or(0.0).clamp(0.0, 8.0)
     }
+    pub fn fill_stagger(&self) -> u32 {
+        self.stagger.unwrap_or(4).clamp(2, 8)
+    }
     pub fn satin_spacing(&self, f: &Fabric) -> f64 {
         self.spacing_set().unwrap_or(f.satin_spacing)
     }
@@ -544,6 +549,7 @@ impl Params {
             sett: child.sett.clone().or_else(|| self.sett.clone()),
             cell: child.cell.or(self.cell),
             feather: child.feather.or(self.feather),
+            stagger: child.stagger.or(self.stagger),
             motif: child.motif.clone().or_else(|| self.motif.clone()),
             tile: child.tile.or(self.tile),
             layout: child.layout.or(self.layout),
@@ -687,6 +693,11 @@ impl Params {
             }
             "cell" => self.cell = num.filter(|v| *v >= 1.0),
             "feather" => self.feather = num.filter(|v| *v >= 0.0).map(|v| v.min(8.0)),
+            "stagger" => {
+                self.stagger = num
+                    .filter(|v| *v >= 2.0)
+                    .map(|v| (v.round() as u32).clamp(2, 8));
+            }
             "motif" => self.motif = parse_motif(v),
             "tile" => {
                 self.tile = v.split_once(':').and_then(|(w, h)| {
@@ -758,6 +769,7 @@ impl Params {
         num("en", self.end);
         num("cell", self.cell);
         num("feather", self.feather.filter(|f| *f > 0.0));
+        num("stagger", self.stagger.filter(|&s| s != 4).map(|s| s as f64));
         if let Some(e) = self.even {
             t.push(format!("even={}", e as u8));
         }

@@ -1969,7 +1969,9 @@ fn fill_runs(
             len: mm(3.0),
             inset: mm(0.4),
             pull: 0.0,
-            stagger: 1,
+            // Brick-staggered underlay distributes needle penetrations evenly
+            // instead of perforating straight lines underneath the top fill.
+            stagger: 2,
             bottom_up: opt.hat_order,
             min_stitch: opt.min_stitch,
             origin: shape.origin,
@@ -1993,7 +1995,7 @@ fn fill_runs(
         len: mm(p.fill_len(f)),
         inset: 0.0,
         pull: mm(p.fill_pull(f)),
-        stagger: 4,
+        stagger: p.fill_stagger(),
         bottom_up: opt.hat_order,
         min_stitch: opt.min_stitch,
         origin: shape.origin,

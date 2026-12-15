@@ -119,8 +119,6 @@ impl SatinStyle {
 const SHORT_MOST: f64 = 0.5;
 /// Underlay sits this far inside the rails (units), at most a quarter of the width.
 const UNDERLAY_INSET: f64 = 4.0;
-/// Zigzag underlay peak spacing, units.
-const ZIGZAG_UNDERLAY_SPACING: f64 = 30.0;
 
 struct Arc<'a> {
     pts: &'a [P],
@@ -996,8 +994,18 @@ pub fn column_lapped(r: &Rails, p: &SatinParams, laps: &Laps) -> Polyline {
         }
     }
     if p.underlay & underlay::ZIGZAG != 0 {
+        // Scale zigzag underlay pitch proportionally to column width (1.8–3.5 mm)
+        // instead of a fixed 3.0 mm pitch so narrow columns stay well-anchored and
+        // wide columns don't over-pack underlay stitches.
+        let sample_ps = pairs(r, 20.0);
+        let mean_w = if sample_ps.is_empty() {
+            30.0
+        } else {
+            sample_ps.iter().map(|(a, b)| a.dist(*b)).sum::<f64>() / sample_ps.len() as f64
+        };
+        let zz_step = (mean_w * 0.75).clamp(18.0, 35.0);
         let mut pass: Polyline = Vec::new();
-        for (i, (a, b)) in pairs(r, ZIGZAG_UNDERLAY_SPACING)
+        for (i, (a, b)) in pairs(r, zz_step)
             .into_iter()
             .map(|(a, b)| inset(a, b))
             .enumerate()
@@ -1316,8 +1324,9 @@ fn s_stitch(pts: &[P]) -> Polyline {
     out
 }
 
-/// Auto-split: break stitches longer than `max` into shorter ones, staggering
-/// the split points from stitch to stitch so they don't line up into a groove.
+/// Auto-split: break stitches longer than `max` into shorter ones, using a
+/// golden-ratio low-discrepancy sequence so split points disperse evenly with
+/// zero repeating diagonal pinstripes or center-seam grooves.
 fn split_long(pts: &[P], max: f64) -> Polyline {
     let mut out = Vec::with_capacity(pts.len() * 2);
     for (k, w) in pts.windows(2).enumerate() {
@@ -1327,9 +1336,13 @@ fn split_long(pts: &[P], max: f64) -> Polyline {
         let len = w[0].dist(w[1]);
         let n = (len / max).ceil() as usize;
         if n > 1 {
-            let shift = [0.0, 0.33, -0.33][k % 3] / n as f64;
+            // Golden-ratio fractional offset in [-0.36, +0.36] / n: optimal blue-noise
+            // dispersion — adjacent stitches never align and no periodic stripe forms.
+            let frac = (k as f64 * 0.618_033_988_749_895).fract();
+            let shift = (frac - 0.5) * 0.72 / n as f64;
             for j in 1..n {
-                out.push(w[0].lerp(w[1], j as f64 / n as f64 + shift));
+                let t = (j as f64 / n as f64 + shift).clamp(0.12, 0.88);
+                out.push(w[0].lerp(w[1], t));
             }
         }
         out.push(w[1]);

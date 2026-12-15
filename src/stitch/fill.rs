@@ -315,29 +315,35 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
     // (a stitch that short would blur it), and pattern points that near
     // each other count once.
     let clear = (p.len * 0.3).max(p.min_stitch);
+    let hash_u01 = |a: i64, b: i64, salt: u64| -> f64 {
+        let mut x = (a as u64)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ (b as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+            ^ salt;
+        x ^= x >> 30;
+        x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x ^= x >> 27;
+        x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+        x ^= x >> 31;
+        (x & 0xFFFF) as f64 / 65535.0
+    };
     let row_ends = |r: &Row| -> (f64, f64) {
         if p.feather <= 0.0 {
             return (r.xa, r.xb);
         }
         let w = r.xb - r.xa;
-        // Narrow patches (< 3.5 mm) stay sleek with zero feathering so thin
-        // variegated stripes never turn into jagged zipper worms; ramp smoothly
-        // up to full feather depth by 6.5 mm wide.
-        let scale = ((w - 35.0) / 30.0).clamp(0.0, 1.0);
-        let max_f = (p.feather * scale).min(w * 0.22).max(0.0);
+        // True needle-painting long-short feathering: engage smoothly from 1.8 mm
+        // upward so medium variegated patches (3–6 mm) interlock naturally instead of
+        // showing cut-out sticker edges.
+        let scale = ((w - 18.0) / 28.0).clamp(0.0, 1.0);
+        let max_f = (p.feather * scale).min(w * 0.32).max(0.0);
         if max_f <= 1.0 {
             return (r.xa, r.xb);
         }
         let jitter = |k: i64, salt: u64| -> f64 {
-            let mut x = (k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ salt;
-            x ^= x >> 30;
-            x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            x ^= x >> 27;
-            x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
-            x ^= x >> 31;
-            let u = (x & 0xFFFF) as f64 / 65535.0;
-            // Gentle alternating long-short rhythm without jagged gaps.
-            let alt = if k.rem_euclid(2) == 0 { 0.20 } else { 0.80 };
+            let u = hash_u01(k, 0, salt);
+            // Long-short rhythm: alternating short/long teeth with organic randomness.
+            let alt = if k.rem_euclid(2) == 0 { 0.15 } else { 0.85 };
             (0.55 * u + 0.45 * alt).clamp(0.0, 1.0)
         };
         let la = max_f * jitter(r.k, 0xA5A5_1234_5678_9ABC);
@@ -347,9 +353,27 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
     let needles = |r: &Row, xa: f64, xb: f64, off: f64| -> Vec<f64> {
         let m0 = ((xa + min_end - off) / p.len).ceil() as i64;
         let m1 = ((xb - min_end - off) / p.len).floor() as i64;
-        let regular = (m0..=m1).map(|m| off + m as f64 * p.len);
+        let mut reg: Vec<f64> = Vec::with_capacity((m1 - m0 + 1).max(0) as usize);
+        for m in m0..=m1 {
+            let mut x = off + m as f64 * p.len;
+            // Random Tatami / Long-Short interior penetration jitter when `feather > 0`
+            // (eliminates mechanical brick-wall diagonal lines while keeping `feather == 0`
+            // crisp badge Tatami 100% unchanged).
+            if p.feather > 0.0 && p.pattern.is_none() {
+                let u = hash_u01(r.k, m, 0xD1B5_4A32_D192_ED03);
+                let delta = (u - 0.5) * 0.36 * p.len;
+                let cand = x + delta;
+                if cand >= xa + min_end
+                    && cand <= xb - min_end
+                    && reg.last().is_none_or(|&prev| cand - prev >= p.min_stitch.max(10.0))
+                {
+                    x = cand;
+                }
+            }
+            reg.push(x);
+        }
         let Some(xs) = crossings.get(&r.k) else {
-            return regular.collect();
+            return reg;
         };
         let mut pat: Vec<f64> = Vec::new();
         for &x in xs {
@@ -360,7 +384,8 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
                 pat.push(x);
             }
         }
-        let mut all: Vec<f64> = regular
+        let mut all: Vec<f64> = reg
+            .into_iter()
             .filter(|&x| pat.iter().all(|&q| (q - x).abs() >= clear))
             .chain(pat.iter().copied())
             .collect();
@@ -425,7 +450,12 @@ pub fn tatami(rings: &[Polyline], rule: FillRule, p: &FillParams) -> Vec<Polylin
             let r = &rows[k];
             let (rxa, rxb) = row_ends(r);
             let forward = (ri % 2 == 0) ^ flip_parity;
-            let off = (r.k.rem_euclid(stagger)) as f64 * p.len / stagger as f64;
+            let off = if p.feather > 0.0 && p.pattern.is_none() {
+                // Organic randomized row phase for needle-painting long-short fills.
+                hash_u01(r.k, 1, 0x94D0_49BB_1331_11EB) * p.len
+            } else {
+                (r.k.rem_euclid(stagger)) as f64 * p.len / stagger as f64
+            };
             let (xs, xe) = if forward { (rxa, rxb) } else { (rxb, rxa) };
             let start = P::new(xs, r.y);
             match pts.last().copied() {

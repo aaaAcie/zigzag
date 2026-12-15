@@ -143,7 +143,7 @@ pub const CRAFT_OPS_SCHEMA_DESC: &str = r##"Reply with STRICT JSON ONLY (no mark
   "ops": [
     // Allowed operations (include ONLY changes that clearly improve visual fidelity, sewability, or trim count):
     // 1. Set stitch settings on one or more object indices:
-    //    {"op": "set_object", "indices": [0, 1], "kind": "fill"|"satin"|"run"|"contour"|"skip", "angle": 45.0, "spacing": 0.42, "len": 4.0, "feather": 1.2, "underlay": false, "satin_underlay": ["center"]|["contour"]|["center","contour"]|["contour","zigzag"]|[], "pull": 0.22, "width": 1.8, "repeats": 3, "lean": 0.0, "split": 6.5, "start": 0.25, "end": 0.75, "trim": false, "trim_before": false, "via": [[x_mm, y_mm], ...], "color": "#rrggbb"}
+    //    {"op": "set_object", "indices": [0, 1], "kind": "fill"|"satin"|"run"|"contour"|"skip", "angle": 45.0, "spacing": 0.42, "len": 4.0, "feather": 1.2, "stagger": 4, "underlay": false, "satin_underlay": ["center"]|["contour"]|["center","contour"]|["contour","zigzag"]|[], "pull": 0.22, "width": 1.8, "repeats": 3, "lean": 0.0, "split": 6.5, "start": 0.25, "end": 0.75, "trim": false, "trim_before": false, "via": [[x_mm, y_mm], ...], "color": "#rrggbb"}
     //    (omit any unchanged field; pass null to clear/reset a field to fabric default)
     // 2. Document-level settings:
     //    {"op": "set_document", "remove_overlaps": true, "blend_mm": 4.0, "connect_mm": 0.0, "over_sewn": false, "hat_order": false}
@@ -159,8 +159,8 @@ pub const CRAFT_OPS_SCHEMA_DESC: &str = r##"Reply with STRICT JSON ONLY (no mark
     //    {"op": "group_colors"}
     // 8. Add a clean satin outer border around the foreground (pass `"segmented": true` or `"color": "auto"` for a variegated color-changing rim matching each lobe's color!):
     //    {"op": "add_border_satin", "width_mm": 1.6, "color": "#1a2b1c"|"auto", "segmented": false, "spacing": 0.40}
-    // 8b. Draw a custom structural satin/run curve by millimeter coordinates (read exact `(x_mm, y_mm)` from the blue 10 mm grid on the Set-of-Mark image + `bounds_mm`! Use for raised same-color leaf midribs, flower stems, whiskers, creases, or structural accents that color segmentation cannot separate!):
-    //    {"op": "add_stroke_path", "points_mm": [[0.0, -32.0], [1.0, 0.0], [-0.5, 34.0]], "kind": "satin"|"run", "width_mm": 1.8, "taper_start": 0.65, "taper_end": 1.0, "color": "#a8d828", "spacing": 0.40, "repeats": 3, "smooth": true}
+    // 8b. Draw a custom structural satin/run curve by millimeter coordinates (read exact `(x_mm, y_mm)` from the blue 10 mm grid on the Set-of-Mark image + `bounds_mm`! Use for raised same-color leaf midribs, flower stems, whiskers, creases, or structural accents that color segmentation cannot separate! Match real visual width: e.g. `width_mm: 2.4–3.2` for a bold leaf midrib/stem on an 80mm design):
+    //    {"op": "add_stroke_path", "points_mm": [[0.0, -32.0], [1.0, 0.0], [-0.5, 34.0]], "kind": "satin"|"run", "width_mm": 2.6, "taper_start": 0.55, "taper_end": 1.0, "color": "#a8d828", "spacing": 0.38, "repeats": 3, "smooth": true}
     // 9. Remove auto-generated outer border paths (`edge_*`) if they hurt the aesthetic:
     //    {"op": "remove_outer_borders"}
     // 10. Smooth jagged outlines slightly (tol_mm: 0.10..0.40):
