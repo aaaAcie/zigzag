@@ -561,4 +561,70 @@ mod tests {
             "optimized design must preserve visible color coverage of all 3 layers"
         );
     }
+
+    #[test]
+    fn ai_structural_brush_and_segmented_outer_border() {
+        // Two-tone variegated leaf (left half dark green, right half bright lime).
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="60mm" viewBox="0 0 50 60">
+  <path id="left_dark" fill="#1b4d24" d="M5,5 L25,5 L25,55 L5,55 Z"/>
+  <path id="right_lime" fill="#a8d828" d="M25,5 L45,5 L45,55 L25,55 Z"/>
+</svg>"##;
+        let mut doc = Document::from_svg(svg, "brush_and_seg_border", None).unwrap();
+        let batch = vec![
+            json!({
+                "op": "add_border_satin",
+                "width_mm": 1.6,
+                "segmented": true,
+                "spacing": 0.40
+            }),
+            json!({
+                "op": "add_stroke_path",
+                "points_mm": [[0.0, -22.0], [1.0, 0.0], [0.0, 22.0]],
+                "kind": "satin",
+                "width_mm": 1.8,
+                "taper_start": 0.65,
+                "taper_end": 1.0,
+                "color": "#a8d828",
+                "spacing": 0.40,
+                "smooth": true
+            }),
+        ];
+        let summary = ops::apply_ops(&mut doc, &batch);
+        assert_eq!(summary.applied, 2, "both ops must succeed: {:?}", summary.logs);
+
+        // 1) Segmented border should produce >= 2 distinct-color `edge_craft_*` border arcs.
+        let border_colors: std::collections::HashSet<[u8; 3]> = doc
+            .shapes
+            .iter()
+            .filter(|s| s.id.starts_with("edge_craft_"))
+            .map(|s| s.params.thread.unwrap_or(s.color))
+            .collect();
+        assert_eq!(
+            border_colors.len(),
+            2,
+            "segmented border over 2-tone leaf must emit 2 distinct rim colors, got {:?}",
+            border_colors
+        );
+
+        // 2) Tapered satin structural path must exist BEFORE the outer borders and stitch cleanly.
+        let path_idx = doc
+            .shapes
+            .iter()
+            .position(|s| s.id.starts_with("craft_path_"))
+            .expect("add_stroke_path must add craft_path_*");
+        let first_border_idx = doc
+            .shapes
+            .iter()
+            .position(|s| s.id.starts_with("edge_craft_"))
+            .unwrap();
+        assert!(
+            path_idx < first_border_idx,
+            "structural path (idx={path_idx}) must tuck before outer border (idx={first_border_idx})"
+        );
+        let plan = doc.plan();
+        assert!(
+            plan.per_shape.get(path_idx).copied().unwrap_or(0) > 40,
+            "tapered satin structural midrib must generate real stitches"
+        );
+    }
 }

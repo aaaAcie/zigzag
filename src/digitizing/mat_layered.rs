@@ -58,9 +58,9 @@ impl Default for MatLayeredConfig {
             upper_pull: 0.22,
             upper_underlay: false,
             upper_feather: 1.1,
-            satin_spacing: 0.50,
-            border_width_mm: 1.20,
-            border_spacing: 0.46,
+            satin_spacing: 0.44,
+            border_width_mm: 1.45,
+            border_spacing: 0.40,
         }
     }
 }
@@ -564,6 +564,13 @@ pub(super) fn mat_layered_svg(
     } else {
         cfg.upper_len
     };
+    // Needle-painting long-short feathering: textured real embroidery / organic blends
+    // interlock smoothly across color boundaries instead of looking like cut-out stickers.
+    let upper_feather = if textured {
+        (cfg.upper_feather * 1.6).clamp(1.6, 2.2)
+    } else {
+        cfg.upper_feather
+    };
 
     for c in upper_colors {
         if absorbed.contains(&c) {
@@ -823,7 +830,7 @@ pub(super) fn mat_layered_svg(
                         writeln!(
                             out,
                             "<path id=\"layer_{layer_seq}_fill_a={angle:.0}_s={spacing:.2}_l={:.1}_pc={:.2}_u={upper_u}_feather={:.1}_t={r:02x}{g:02x}{b:02x}\" fill=\"#{r:02x}{g:02x}{b:02x}\" fill-rule=\"evenodd\" d=\"{d}\"/>",
-                            upper_len, cfg.upper_pull, cfg.upper_feather
+                            upper_len, cfg.upper_pull, upper_feather
                         )
                         .unwrap();
                     }
@@ -1154,33 +1161,177 @@ pub(super) fn mat_layered_svg(
         }
     }
 
-    // 7. Continuous fine outer framing border (~1.20 mm slim satin, ul=none).
-    let edge_color = emitted_colors
+    // 7. Continuous fine outer framing border — automatically color-segmented along
+    //    the real interior rim colors when the artwork edge spans multiple thread
+    //    colors (e.g. variegated Monstera deep-green lobes + lime-green tips), while
+    //    staying a single 0-trim closed loop on monochrome-rim artwork!
+    let fallback_edge_color = emitted_colors
         .iter()
         .copied()
         .filter(|&c| c != base_color && luma(c) < 130.0)
         .min_by(|&a, &b| luma(a).total_cmp(&luma(b)))
         .unwrap_or(base_color);
-    let [er, eg, eb] = edge_color;
     let edge_width = cfg.border_width_mm * px_per_mm;
     let mut edge_seq = 0usize;
+    let sample_rim_color = |px: f64, py: f64| -> Option<[u8; 3]> {
+        let xi = px.round() as isize;
+        let yi = py.round() as isize;
+        if xi < 0 || yi < 0 || (xi as usize) >= w || (yi as usize) >= h {
+            return None;
+        }
+        let owner = img.owners[yi as usize * w + xi as usize]?;
+        let raw_c = img.regions[owner.0].source_color;
+        // Snap sampled pixel color to the nearest actually emitted thread color.
+        emitted_colors
+            .iter()
+            .copied()
+            .min_by(|&a, &b| {
+                crate::formats::perceptual_distance(raw_c, a)
+                    .total_cmp(&crate::formats::perceptual_distance(raw_c, b))
+            })
+    };
+
     for border in &advice.borders {
-        if border.points.len() < 3 {
+        let pts = &border.points;
+        let n = pts.len();
+        if n < 3 {
             continue;
         }
-        let mut d = String::new();
-        for (k, pt) in border.points.iter().enumerate() {
-            let cmd = if k == 0 { 'M' } else { 'L' };
-            write!(d, "{cmd}{:.2} {:.2} ", pt.x, pt.y).unwrap();
+        let mut raw_cols = vec![fallback_edge_color; n];
+        for i in 0..n {
+            let prev = pts[(i + n - 1) % n];
+            let curr = pts[i];
+            let next = pts[(i + 1) % n];
+            let t = (next - prev).norm();
+            let nrm = P::new(-t.y, t.x);
+            let mut found = None;
+            for &d_mm in &[1.2, 1.8, 0.7] {
+                let d_px = d_mm * px_per_mm;
+                if let Some(c) = sample_rim_color(curr.x + nrm.x * d_px, curr.y + nrm.y * d_px) {
+                    found = Some(c);
+                    break;
+                }
+                if let Some(c) = sample_rim_color(curr.x - nrm.x * d_px, curr.y - nrm.y * d_px) {
+                    found = Some(c);
+                    break;
+                }
+            }
+            if let Some(c) = found {
+                raw_cols[i] = c;
+            }
         }
-        d.push('Z');
-        writeln!(
-            out,
-            "<path id=\"edge_{edge_seq}_satin_s={:.2}_pc=0_ul=none_t={er:02x}{eg:02x}{eb:02x}\" d=\"{d}\" fill=\"none\" stroke=\"#{er:02x}{eg:02x}{eb:02x}\" stroke-width=\"{edge_width:.3}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
-            cfg.border_spacing
-        )
-        .unwrap();
-        edge_seq += 1;
+        // Circular majority smoothing (radius 3 vertices).
+        let mut smooth_cols = raw_cols.clone();
+        for i in 0..n {
+            let mut counts: Vec<([u8; 3], usize)> = Vec::new();
+            for d in -3isize..=3 {
+                let c = raw_cols[((i as isize + d).rem_euclid(n as isize)) as usize];
+                if let Some(e) = counts.iter_mut().find(|(ec, _)| *ec == c) {
+                    e.1 += 1;
+                } else {
+                    counts.push((c, 1));
+                }
+            }
+            if let Some((best_c, _)) = counts.into_iter().max_by_key(|&(_, cnt)| cnt) {
+                smooth_cols[i] = best_c;
+            }
+        }
+        // Group contiguous same-color runs and merge tiny segments (< 7 mm) to avoid noisy trims.
+        let mut runs: Vec<([u8; 3], Vec<usize>)> = Vec::new();
+        for (i, &c) in smooth_cols.iter().enumerate() {
+            if let Some(last) = runs.last_mut()
+                && last.0 == c
+            {
+                last.1.push(i);
+            } else {
+                runs.push((c, vec![i]));
+            }
+        }
+        if runs.len() >= 2 && runs.first().unwrap().0 == runs.last().unwrap().0 {
+            let tail = runs.pop().unwrap().1;
+            let mut merged = tail;
+            merged.extend_from_slice(&runs[0].1);
+            runs[0].1 = merged;
+        }
+        let min_seg_px = 7.0 * px_per_mm;
+        let run_len_px = |idxs: &[usize]| -> f64 {
+            idxs.windows(2)
+                .map(|w| pts[w[0]].dist(pts[w[1]]))
+                .sum::<f64>()
+        };
+        while runs.len() > 1 {
+            let Some((short_i, _)) = runs
+                .iter()
+                .enumerate()
+                .map(|(i, (_, idxs))| (i, run_len_px(idxs)))
+                .filter(|&(_, len)| len < min_seg_px)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+            else {
+                break;
+            };
+            let removed = runs.remove(short_i);
+            let target = if short_i == 0 { runs.len() - 1 } else { short_i - 1 };
+            runs[target].1.extend(removed.1);
+            let mut coalesced: Vec<([u8; 3], Vec<usize>)> = Vec::new();
+            for (c, idxs) in runs {
+                if let Some(last) = coalesced.last_mut()
+                    && last.0 == c
+                {
+                    last.1.extend(idxs);
+                } else {
+                    coalesced.push((c, idxs));
+                }
+            }
+            if coalesced.len() >= 2 && coalesced.first().unwrap().0 == coalesced.last().unwrap().0 {
+                let tail = coalesced.pop().unwrap().1;
+                let mut merged = tail;
+                merged.extend_from_slice(&coalesced[0].1);
+                coalesced[0].1 = merged;
+            }
+            runs = coalesced;
+        }
+
+        if runs.len() <= 1 {
+            let [er, eg, eb] = runs.first().map(|(c, _)| *c).unwrap_or(fallback_edge_color);
+            let mut d = String::new();
+            for (k, pt) in pts.iter().enumerate() {
+                let cmd = if k == 0 { 'M' } else { 'L' };
+                write!(d, "{cmd}{:.2} {:.2} ", pt.x, pt.y).unwrap();
+            }
+            d.push('Z');
+            writeln!(
+                out,
+                "<path id=\"edge_{edge_seq}_satin_s={:.2}_pc=0_ul=none_t={er:02x}{eg:02x}{eb:02x}\" d=\"{d}\" fill=\"none\" stroke=\"#{er:02x}{eg:02x}{eb:02x}\" stroke-width=\"{edge_width:.3}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+                cfg.border_spacing
+            )
+            .unwrap();
+            edge_seq += 1;
+        } else {
+            for (c, idxs) in runs {
+                if idxs.len() < 2 {
+                    continue;
+                }
+                let [er, eg, eb] = c;
+                let mut d = String::new();
+                for (k, &idx) in idxs.iter().enumerate() {
+                    let pt = pts[idx];
+                    let cmd = if k == 0 { 'M' } else { 'L' };
+                    write!(d, "{cmd}{:.2} {:.2} ", pt.x, pt.y).unwrap();
+                }
+                // Overlap 1 vertex into next segment so color-segmented joints never gap.
+                if let Some(&last_idx) = idxs.last() {
+                    let pt = pts[(last_idx + 1) % n];
+                    write!(d, "L{:.2} {:.2} ", pt.x, pt.y).unwrap();
+                }
+                writeln!(
+                    out,
+                    "<path id=\"edge_{edge_seq}_satin_s={:.2}_pc=0_ul=none_t={er:02x}{eg:02x}{eb:02x}\" d=\"{d}\" fill=\"none\" stroke=\"#{er:02x}{eg:02x}{eb:02x}\" stroke-width=\"{edge_width:.3}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+                    cfg.border_spacing
+                )
+                .unwrap();
+                edge_seq += 1;
+            }
+        }
     }
 
     // Real veins/stems are traced directly from image pixels & skeletons above;

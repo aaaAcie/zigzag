@@ -74,6 +74,7 @@ pub fn apply_ops(doc: &mut Document, ops: &[Value]) -> ApplySummary {
             "reorder_object" => apply_reorder_object(doc, op_val, &resolve_idx),
             "group_colors" => apply_group_colors(doc),
             "add_border_satin" => apply_add_border_satin(doc, op_val, &resolve_idx),
+            "add_stroke_path" => apply_add_stroke_path(doc, op_val),
             "remove_outer_borders" => apply_remove_outer_borders(doc),
             "simplify_paths" => apply_simplify_paths(doc, op_val, &resolve_list),
             "transform_objects" => apply_transform_objects(doc, op_val, &resolve_list),
@@ -245,10 +246,16 @@ fn apply_set_object(
             p.repeats = v.as_u64().map(|n| (n as u32).clamp(1, 5));
         }
         if let Some(v) = op.get("lean") {
-            p.lean = v
-                .as_f64()
-                .filter(|x| x.is_finite())
-                .map(|x| x.clamp(-MAX_LEAN, MAX_LEAN));
+            let is_border = shape.id.starts_with("edge_") || shape.id.contains("border");
+            if is_border {
+                // Outer satin borders must always stay perpendicular to the contour (lean = 0°).
+                p.lean = None;
+            } else {
+                p.lean = v
+                    .as_f64()
+                    .filter(|x| x.is_finite())
+                    .map(|x| x.clamp(-MAX_LEAN, MAX_LEAN));
+            }
         }
         if let Some(v) = op.get("split") {
             p.split = v
@@ -511,13 +518,17 @@ fn apply_add_border_satin(
         .get("spacing")
         .and_then(Value::as_f64)
         .filter(|x| x.is_finite())
-        .unwrap_or(0.45)
-        .clamp(0.30, 0.70);
-    let color = op
-        .get("color")
-        .and_then(Value::as_str)
-        .and_then(parse_hex)
-        .unwrap_or_else(|| pick_darkest_thread(doc));
+        .unwrap_or(0.40)
+        .clamp(0.30, 0.55);
+    let color_str = op.get("color").and_then(Value::as_str).unwrap_or("");
+    let segmented = op.get("segmented").and_then(Value::as_bool).unwrap_or(false)
+        || color_str.eq_ignore_ascii_case("auto")
+        || color_str.eq_ignore_ascii_case("segmented");
+    let color = if segmented {
+        pick_darkest_thread(doc)
+    } else {
+        parse_hex(color_str).unwrap_or_else(|| pick_darkest_thread(doc))
+    };
 
     // If a specific object index was given, outline that object directly.
     if let Some(orig) = op.get("index").and_then(Value::as_u64)
@@ -615,19 +626,80 @@ fn apply_add_border_satin(
     let ox = cx - 0.5 * w_mm;
     let oy = cy - 0.5 * h_mm;
     let ul = if width_mm >= 2.2 { "center+contour" } else { "center" };
-    let [r, g, b] = color;
     let mut body = String::new();
-    for (k, ring) in sig.iter().enumerate() {
-        let mut d = String::new();
-        for (i, &p) in ring.iter().enumerate() {
-            let cmd = if i == 0 { 'M' } else { 'L' };
-            let _ = write!(d, "{cmd}{:.2} {:.2} ", p.x / 10.0 - ox, p.y / 10.0 - oy);
+    let mut seg_count = 0usize;
+    if segmented {
+        // Sample visible top-most fill color 1.2 mm inward along each ring and emit
+        // contiguous same-color border arcs (merging runs < 6 mm, overlapping joints by 0.5 mm).
+        let fills_rev: Vec<(&[Polyline], FillRule, [u8; 3])> = doc
+            .shapes
+            .iter()
+            .rev()
+            .filter(|s| s.params.hide != Some(true) && s.params.kind != Some(Kind::Skip))
+            .filter_map(|s| match &s.geometry {
+                Geometry::Fill { rings, rule } => {
+                    Some((rings.as_slice(), *rule, s.params.thread.unwrap_or(s.color)))
+                }
+                _ => None,
+            })
+            .collect();
+        let sample_color_at = |p: P| -> Option<[u8; 3]> {
+            for &(rings, rule, c) in &fills_rev {
+                if crate::geom::point_inside(rings, rule, p) {
+                    return Some(c);
+                }
+            }
+            None
+        };
+        for (k, ring) in sig.iter().enumerate() {
+            let arcs = segment_closed_ring_by_color(ring, color, &sample_color_at);
+            if arcs.len() <= 1 {
+                let [r, g, b] = arcs.first().map(|(c, _)| *c).unwrap_or(color);
+                let mut d = String::new();
+                for (i, &p) in ring.iter().enumerate() {
+                    let cmd = if i == 0 { 'M' } else { 'L' };
+                    let _ = write!(d, "{cmd}{:.2} {:.2} ", p.x / 10.0 - ox, p.y / 10.0 - oy);
+                }
+                d.push('Z');
+                let _ = writeln!(
+                    body,
+                    r##"<path id="edge_craft_{k}_satin_s={spacing:.2}_pc=0_ul={ul}_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="{width_mm:.2}" stroke-linecap="round" stroke-linejoin="round"/>"##
+                );
+                seg_count += 1;
+            } else {
+                for (a_idx, (c, pts)) in arcs.into_iter().enumerate() {
+                    if pts.len() < 2 {
+                        continue;
+                    }
+                    let [r, g, b] = c;
+                    let mut d = String::new();
+                    for (i, &p) in pts.iter().enumerate() {
+                        let cmd = if i == 0 { 'M' } else { 'L' };
+                        let _ = write!(d, "{cmd}{:.2} {:.2} ", p.x / 10.0 - ox, p.y / 10.0 - oy);
+                    }
+                    let _ = writeln!(
+                        body,
+                        r##"<path id="edge_craft_{k}_{a_idx}_satin_s={spacing:.2}_pc=0_ul={ul}_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="{width_mm:.2}" stroke-linecap="round" stroke-linejoin="round"/>"##
+                    );
+                    seg_count += 1;
+                }
+            }
         }
-        d.push('Z');
-        let _ = writeln!(
-            body,
-            r##"<path id="edge_craft_{k}_satin_s={spacing:.2}_pc=0_ul={ul}_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="{width_mm:.2}" stroke-linecap="round" stroke-linejoin="round"/>"##
-        );
+    } else {
+        let [r, g, b] = color;
+        for (k, ring) in sig.iter().enumerate() {
+            let mut d = String::new();
+            for (i, &p) in ring.iter().enumerate() {
+                let cmd = if i == 0 { 'M' } else { 'L' };
+                let _ = write!(d, "{cmd}{:.2} {:.2} ", p.x / 10.0 - ox, p.y / 10.0 - oy);
+            }
+            d.push('Z');
+            let _ = writeln!(
+                body,
+                r##"<path id="edge_craft_{k}_satin_s={spacing:.2}_pc=0_ul={ul}_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="{width_mm:.2}" stroke-linecap="round" stroke-linejoin="round"/>"##
+            );
+            seg_count += 1;
+        }
     }
     let frag = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w_mm:.2}mm" height="{h_mm:.2}mm" viewBox="0 0 {w_mm:.2} {h_mm:.2}">{body}</svg>"#
@@ -639,9 +711,360 @@ fn apply_add_border_satin(
     };
     doc.add_svg(&frag, place).map_err(|e| format!("{e:#}"))?;
     let _ = doc.sync();
+    if segmented {
+        Ok(format!(
+            "添加 {width_mm:.1} mm 按边缘底色分段变色平包针包边（共 {seg_count} 段）"
+        ))
+    } else {
+        let [r, g, b] = color;
+        Ok(format!(
+            "添加 {width_mm:.1} mm 外轮廓平包针包边（#{r:02x}{g:02x}{b:02x}）"
+        ))
+    }
+}
+
+/// General-purpose first-principles structural drawing brush for the Chief Digitizer:
+/// draws a custom open curve (`satin` with optional start/end width tapering, or `run`
+/// triple/bean stitch) from document millimeter control points `points_mm: [[x, y], ...]`.
+/// Enables the AI to author raised midribs, stems, whiskers, creases, or structural accents
+/// that pure color segmentation cannot separate from same-color fills.
+fn apply_add_stroke_path(doc: &mut Document, op: &Value) -> Result<String, String> {
+    let raw_pts = op
+        .get("points_mm")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "缺少 points_mm 坐标点列".to_string())?;
+    let mut ctrl: Vec<P> = Vec::with_capacity(raw_pts.len());
+    for item in raw_pts.iter().take(64) {
+        if let Some(pair) = item.as_array()
+            && pair.len() == 2
+            && let (Some(x), Some(y)) = (pair[0].as_f64(), pair[1].as_f64())
+            && x.is_finite()
+            && y.is_finite()
+        {
+            ctrl.push(P::new(x, y));
+        }
+    }
+    if ctrl.len() < 2 {
+        return Err("points_mm 至少需要 2 个有效毫米坐标点".into());
+    }
+    let smooth = op.get("smooth").and_then(Value::as_bool).unwrap_or(true);
+    let pts = if smooth && ctrl.len() >= 3 {
+        catmull_rom_resample(&ctrl, 8)
+    } else {
+        ctrl
+    };
+    let kind_str = op
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("satin")
+        .to_ascii_lowercase();
+    let is_run = kind_str == "run";
+    let width_mm = op
+        .get("width_mm")
+        .and_then(Value::as_f64)
+        .filter(|x| x.is_finite())
+        .unwrap_or(if is_run { 0.6 } else { 1.6 })
+        .clamp(0.4, 6.0);
+    let spacing = op
+        .get("spacing")
+        .and_then(Value::as_f64)
+        .filter(|x| x.is_finite())
+        .unwrap_or(0.40)
+        .clamp(0.28, 0.65);
+    let repeats = op
+        .get("repeats")
+        .and_then(Value::as_u64)
+        .map(|n| (n as u32).clamp(1, 5))
+        .unwrap_or(3);
+    let taper_start = op
+        .get("taper_start")
+        .and_then(Value::as_f64)
+        .filter(|x| x.is_finite())
+        .unwrap_or(1.0)
+        .clamp(0.25, 1.5);
+    let taper_end = op
+        .get("taper_end")
+        .and_then(Value::as_f64)
+        .filter(|x| x.is_finite())
+        .unwrap_or(1.0)
+        .clamp(0.25, 1.5);
+    let color = op
+        .get("color")
+        .and_then(Value::as_str)
+        .and_then(parse_hex)
+        .unwrap_or_else(|| pick_darkest_thread(doc));
+    let [r, g, b] = color;
+
+    let seq = doc.shapes.len();
+    let tapered_satin = !is_run && ((taper_start - 1.0).abs() > 0.03 || (taper_end - 1.0).abs() > 0.03);
+
+    // Build geometry (either 2-rail tapered satin or single centerline stroke) in mm.
+    let mut geom_pts: Vec<Vec<P>> = Vec::new();
+    if tapered_satin {
+        let mut cum = vec![0.0; pts.len()];
+        for i in 1..pts.len() {
+            cum[i] = cum[i - 1] + pts[i - 1].dist(pts[i]);
+        }
+        let total = (*cum.last().unwrap()).max(1e-6);
+        let mut rail_a = Vec::with_capacity(pts.len());
+        let mut rail_b = Vec::with_capacity(pts.len());
+        for i in 0..pts.len() {
+            let frac = (cum[i] / total).clamp(0.0, 1.0);
+            let half_w = 0.5 * width_mm * (taper_start + (taper_end - taper_start) * frac);
+            let prev = pts[i.saturating_sub(1)];
+            let next = pts[(i + 1).min(pts.len() - 1)];
+            let t = (next - prev).norm();
+            let n = P::new(-t.y, t.x);
+            rail_a.push(pts[i] + n * half_w);
+            rail_b.push(pts[i] - n * half_w);
+        }
+        geom_pts.push(rail_a);
+        geom_pts.push(rail_b);
+    } else {
+        geom_pts.push(pts);
+    }
+
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for line in &geom_pts {
+        for &p in line {
+            min_x = min_x.min(p.x);
+            min_y = min_y.min(p.y);
+            max_x = max_x.max(p.x);
+            max_y = max_y.max(p.y);
+        }
+    }
+    let cx = 0.5 * (min_x + max_x);
+    let cy = 0.5 * (min_y + max_y);
+    let w_mm = (max_x - min_x).max(1.0);
+    let h_mm = (max_y - min_y).max(1.0);
+    let ox = cx - 0.5 * w_mm;
+    let oy = cy - 0.5 * h_mm;
+
+    let mut d = String::new();
+    for line in &geom_pts {
+        for (i, &p) in line.iter().enumerate() {
+            let cmd = if i == 0 { 'M' } else { 'L' };
+            let _ = write!(d, "{cmd}{:.2} {:.2} ", p.x - ox, p.y - oy);
+        }
+    }
+
+    let path_el = if is_run {
+        format!(
+            r##"<path id="craft_path_{seq}_run_l=2.0_r={repeats}_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="{width_mm:.2}" stroke-linecap="round" stroke-linejoin="round"/>"##
+        )
+    } else if tapered_satin {
+        format!(
+            r##"<path id="craft_path_{seq}_satin_s={spacing:.2}_pc=0.10_ul=center_rails=1+2_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="0.5"/>"##
+        )
+    } else {
+        let ul = if width_mm >= 2.2 { "center+contour" } else { "center" };
+        format!(
+            r##"<path id="craft_path_{seq}_satin_s={spacing:.2}_pc=0.15_ul={ul}_t={r:02x}{g:02x}{b:02x}" d="{d}" fill="none" stroke="#{r:02x}{g:02x}{b:02x}" stroke-width="{width_mm:.2}" stroke-linecap="round" stroke-linejoin="round"/>"##
+        )
+    };
+
+    let frag = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w_mm:.2}mm" height="{h_mm:.2}mm" viewBox="0 0 {w_mm:.2} {h_mm:.2}">{path_el}</svg>"#
+    );
+    let place = Placement {
+        center_mm: Some((cx, cy)),
+        width_mm: Some(w_mm),
+        height_mm: Some(h_mm),
+    };
+    doc.add_svg(&frag, place).map_err(|e| format!("{e:#}"))?;
+    // Tuck newly drawn structural path right BEFORE outer borders so it sews on top
+    // of fills while ending cleanly beneath any outer framing border.
+    if let Some(first_border) = doc
+        .shapes
+        .iter()
+        .position(|s| s.id.starts_with("edge_") || s.id.contains("_border"))
+        && first_border + 1 < doc.shapes.len()
+    {
+        let added = doc.shapes.pop().unwrap();
+        doc.shapes.insert(first_border, added);
+    }
+    let _ = doc.sync();
     Ok(format!(
-        "添加 {width_mm:.1} mm 外轮廓平包针包边（#{r:02x}{g:02x}{b:02x}）"
+        "按指定路径绘制 {} 结构线（宽 {width_mm:.1} mm，#{r:02x}{g:02x}{b:02x}）",
+        if is_run { "三重走针" } else if tapered_satin { "渐细平包针" } else { "平包针" }
     ))
+}
+
+/// Centripetal Catmull-Rom smooth resampling for organic AI-authored curves.
+fn catmull_rom_resample(ctrl: &[P], steps_per_seg: usize) -> Vec<P> {
+    if ctrl.len() < 3 {
+        return ctrl.to_vec();
+    }
+    let n = ctrl.len();
+    let mut out = Vec::with_capacity((n - 1) * steps_per_seg + 1);
+    for i in 0..(n - 1) {
+        let p0 = if i == 0 { ctrl[0] } else { ctrl[i - 1] };
+        let p1 = ctrl[i];
+        let p2 = ctrl[i + 1];
+        let p3 = if i + 2 < n { ctrl[i + 2] } else { ctrl[n - 1] };
+        let steps = steps_per_seg.max(2);
+        for s in 0..steps {
+            let t = s as f64 / steps as f64;
+            let t2 = t * t;
+            let t3 = t2 * t;
+            let x = 0.5
+                * ((2.0 * p1.x)
+                    + (-p0.x + p2.x) * t
+                    + (2.0 * p0.x - 5.0 * p1.x + 4.0 * p2.x - p3.x) * t2
+                    + (-p0.x + 3.0 * p1.x - 3.0 * p2.x + p3.x) * t3);
+            let y = 0.5
+                * ((2.0 * p1.y)
+                    + (-p0.y + p2.y) * t
+                    + (2.0 * p0.y - 5.0 * p1.y + 4.0 * p2.y - p3.y) * t2
+                    + (-p0.y + 3.0 * p1.y - 3.0 * p2.y + p3.y) * t3);
+            out.push(P::new(x, y));
+        }
+    }
+    out.push(*ctrl.last().unwrap());
+    out
+}
+
+/// Split a closed contour ring (in design units) into contiguous same-color border arcs
+/// by sampling the interior top-most fill color ~1.2 mm inward, smoothing jitter, and
+/// merging tiny runs (< 6 mm) so outer borders blend naturally without trim explosion.
+fn segment_closed_ring_by_color(
+    ring: &[P],
+    fallback: [u8; 3],
+    sample_at: &impl Fn(P) -> Option<[u8; 3]>,
+) -> Vec<([u8; 3], Vec<P>)> {
+    if ring.len() < 3 {
+        return vec![(fallback, ring.to_vec())];
+    }
+    // Densify long straight segments to ~1.5 mm (15 units) spacing so color
+    // transitions along straight or simplified polygon edges are sampled accurately.
+    let mut dense: Vec<P> = Vec::with_capacity(ring.len() * 2);
+    for i in 0..ring.len() {
+        let a = ring[i];
+        let b = ring[(i + 1) % ring.len()];
+        let d = a.dist(b);
+        let steps = (d / 15.0).ceil().max(1.0) as usize;
+        for s in 0..steps {
+            let t = s as f64 / steps as f64;
+            dense.push(a.lerp(b, t));
+        }
+    }
+    let ring = dense.as_slice();
+    let n = ring.len();
+    if n < 6 {
+        return vec![(fallback, ring.to_vec())];
+    }
+    let mut raw_cols = vec![fallback; n];
+    for i in 0..n {
+        let prev = ring[(i + n - 1) % n];
+        let curr = ring[i];
+        let next = ring[(i + 1) % n];
+        let t = (next - prev).norm();
+        let nrm = P::new(-t.y, t.x);
+        // Probe both sides at 1.0..1.8 mm inward to find the interior fill color.
+        let mut found = None;
+        for &d_u in &[10.0, 16.0, 6.0] {
+            if let Some(c) = sample_at(curr + nrm * d_u) {
+                found = Some(c);
+                break;
+            }
+            if let Some(c) = sample_at(curr - nrm * d_u) {
+                found = Some(c);
+                break;
+            }
+        }
+        if let Some(c) = found {
+            raw_cols[i] = c;
+        }
+    }
+    // 1D circular majority smoothing (radius 2 vertices).
+    let mut smooth_cols = raw_cols.clone();
+    for i in 0..n {
+        let mut counts: Vec<([u8; 3], usize)> = Vec::new();
+        for d in -2isize..=2 {
+            let c = raw_cols[((i as isize + d).rem_euclid(n as isize)) as usize];
+            if let Some(e) = counts.iter_mut().find(|(ec, _)| *ec == c) {
+                e.1 += 1;
+            } else {
+                counts.push((c, 1));
+            }
+        }
+        if let Some((best_c, _)) = counts.into_iter().max_by_key(|&(_, cnt)| cnt) {
+            smooth_cols[i] = best_c;
+        }
+    }
+    // Build runs along the closed ring.
+    let mut runs: Vec<([u8; 3], Vec<usize>)> = Vec::new();
+    for (i, &c) in smooth_cols.iter().enumerate() {
+        if let Some(last) = runs.last_mut()
+            && last.0 == c
+        {
+            last.1.push(i);
+        } else {
+            runs.push((c, vec![i]));
+        }
+    }
+    if runs.len() >= 2 && runs.first().unwrap().0 == runs.last().unwrap().0 {
+        let tail = runs.pop().unwrap().1;
+        let head = &mut runs[0].1;
+        let mut merged = tail;
+        merged.extend_from_slice(head);
+        *head = merged;
+    }
+    // Merge runs shorter than 6.0 mm (60 units) into their neighbor to avoid fragmented trims.
+    let run_len_u = |idxs: &[usize]| -> f64 {
+        idxs.windows(2)
+            .map(|w| ring[w[0]].dist(ring[w[1]]))
+            .sum::<f64>()
+    };
+    while runs.len() > 1 {
+        let Some((short_i, _)) = runs
+            .iter()
+            .enumerate()
+            .map(|(i, (_, idxs))| (i, run_len_u(idxs)))
+            .filter(|&(_, len)| len < 60.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+        else {
+            break;
+        };
+        let removed = runs.remove(short_i);
+        let target = if short_i == 0 { runs.len() - 1 } else { short_i - 1 };
+        runs[target].1.extend(removed.1);
+        // Coalesce adjacent identical colors after merge.
+        let mut coalesced: Vec<([u8; 3], Vec<usize>)> = Vec::new();
+        for (c, idxs) in runs {
+            if let Some(last) = coalesced.last_mut()
+                && last.0 == c
+            {
+                last.1.extend(idxs);
+            } else {
+                coalesced.push((c, idxs));
+            }
+        }
+        if coalesced.len() >= 2 && coalesced.first().unwrap().0 == coalesced.last().unwrap().0 {
+            let tail = coalesced.pop().unwrap().1;
+            let mut merged = tail;
+            merged.extend_from_slice(&coalesced[0].1);
+            coalesced[0].1 = merged;
+        }
+        runs = coalesced;
+    }
+    if runs.len() <= 1 {
+        let c = runs.first().map(|(c, _)| *c).unwrap_or(fallback);
+        return vec![(c, ring.to_vec())];
+    }
+    // Emit each arc with 1-vertex overlap on both ends so joints lock seamlessly with zero gaps.
+    runs.into_iter()
+        .map(|(c, idxs)| {
+            let mut pts: Vec<P> = idxs.iter().map(|&i| ring[i]).collect();
+            if let Some(&last_i) = idxs.last() {
+                pts.push(ring[(last_i + 1) % n]);
+            }
+            (c, pts)
+        })
+        .collect()
 }
 
 fn apply_remove_outer_borders(doc: &mut Document) -> Result<String, String> {

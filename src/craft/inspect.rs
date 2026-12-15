@@ -542,10 +542,36 @@ impl DesignReport {
         let (color_groups, near_duplicate_colors, mixed_stitch_groups) =
             self.build_digitizer_audit_tables();
 
+        let mut doc_b = Bounds::empty();
+        for o in &self.objects {
+            if o.kind == "skip" {
+                continue;
+            }
+            doc_b.add(P::new(
+                (o.center_mm[0] - 0.5 * o.width_mm) * 10.0,
+                (o.center_mm[1] - 0.5 * o.height_mm) * 10.0,
+            ));
+            doc_b.add(P::new(
+                (o.center_mm[0] + 0.5 * o.width_mm) * 10.0,
+                (o.center_mm[1] + 0.5 * o.height_mm) * 10.0,
+            ));
+        }
+        let bounds_mm = if doc_b.is_empty() {
+            [0.0, 0.0, 0.0, 0.0]
+        } else {
+            [
+                round1(doc_b.min.x / 10.0),
+                round1(doc_b.min.y / 10.0),
+                round1(doc_b.max.x / 10.0),
+                round1(doc_b.max.y / 10.0),
+            ]
+        };
+
         json!({
             "document_settings": {
                 "fabric": doc.settings.fabric,
                 "hoop_mm": [doc.settings.hoop.0, doc.settings.hoop.1],
+                "bounds_mm": bounds_mm,
                 "remove_overlaps": doc.settings.remove_overlaps,
                 "blend_mm": round1(doc.settings.blend_mm),
                 "connect_mm": round1(doc.settings.connect_mm),
@@ -1371,6 +1397,62 @@ pub fn render_som_artwork_png(
     let pad_x = digit_h * 0.34;
     let pad_y = digit_h * 0.24;
 
+    // Overlay a subtle 10 mm coordinate grid + millimeter edge ticks so the Vision
+    // LLM can read exact `(x_mm, y_mm)` coordinates for `add_stroke_path`!
+    let mut grid_svg = String::new();
+    let mut b_mm = Bounds::empty();
+    for s in &doc.shapes {
+        if s.params.hide == Some(true) {
+            continue;
+        }
+        match &s.geometry {
+            Geometry::Fill { rings, .. } => {
+                for p in rings.iter().flatten() {
+                    b_mm.add(P::new(p.x / 10.0, p.y / 10.0));
+                }
+            }
+            Geometry::Stroke { lines, .. } => {
+                for p in lines.iter().flat_map(|(l, _)| l) {
+                    b_mm.add(P::new(p.x / 10.0, p.y / 10.0));
+                }
+            }
+        }
+    }
+    if !b_mm.is_empty() {
+        let step_mm = if span_mm > 120.0 { 20.0 } else { 10.0 };
+        let gx0 = (b_mm.min.x / step_mm).floor() * step_mm;
+        let gx1 = (b_mm.max.x / step_mm).ceil() * step_mm;
+        let gy0 = (b_mm.min.y / step_mm).floor() * step_mm;
+        let gy1 = (b_mm.max.y / step_mm).ceil() * step_mm;
+        let grid_sw = (span_mm * 0.0022).clamp(0.10, 0.28);
+        let tick_h = (span_mm * 0.022).clamp(1.1, 2.4);
+        let tick_w = tick_h * 0.55;
+        let tick_sw = (tick_h * 0.16).clamp(0.14, 0.34);
+
+        let mut x = gx0;
+        while x <= gx1 + 0.1 {
+            let is_zero = x.abs() < 0.1;
+            let op = if is_zero { 0.38 } else { 0.18 };
+            let _ = write!(
+                grid_svg,
+                r##"<line x1="{x:.1}" y1="{gy0:.1}" x2="{x:.1}" y2="{gy1:.1}" stroke="#1d4ed8" stroke-opacity="{op}" stroke-width="{grid_sw:.2}" stroke-dasharray="1.2,1.2"/>"##
+            );
+            write_mm_tick_label(&mut grid_svg, x.round() as i32, x + 0.5, gy0 + 0.6, tick_w, tick_h, tick_sw);
+            x += step_mm;
+        }
+        let mut y = gy0;
+        while y <= gy1 + 0.1 {
+            let is_zero = y.abs() < 0.1;
+            let op = if is_zero { 0.38 } else { 0.18 };
+            let _ = write!(
+                grid_svg,
+                r##"<line x1="{gx0:.1}" y1="{y:.1}" x2="{gx1:.1}" y2="{y:.1}" stroke="#1d4ed8" stroke-opacity="{op}" stroke-width="{grid_sw:.2}" stroke-dasharray="1.2,1.2"/>"##
+            );
+            write_mm_tick_label(&mut grid_svg, y.round() as i32, gx0 + 0.6, y + 0.5, tick_w, tick_h, tick_sw);
+            y += step_mm;
+        }
+    }
+
     // Label up to 48 most important objects (prioritizing large/high-trim objects)
     // while avoiding overlapping badges so numbers remain crisp and readable.
     let mut candidates: Vec<&ObjectDossier> = report.objects.iter().collect();
@@ -1420,9 +1502,40 @@ pub fn render_som_artwork_png(
     }
 
     if let Some(pos) = svg.rfind("</svg>") {
-        svg.insert_str(pos, &badges);
+        let mut overlay = grid_svg;
+        overlay.push_str(&badges);
+        svg.insert_str(pos, &overlay);
     }
     render_svg_to_png(&svg, width_px)
+}
+
+/// Render a tiny blue millimeter coordinate tick (e.g. `-20`, `0`, `10`) using
+/// pure vector strokes so `resvg` needs zero system fonts.
+fn write_mm_tick_label(
+    out: &mut String,
+    val: i32,
+    mut x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    sw: f64,
+) {
+    let s = val.to_string();
+    let _ = write!(
+        out,
+        r##"<g stroke="#1d4ed8" stroke-opacity="0.72" fill="none" stroke-width="{sw:.2}" stroke-linecap="round" stroke-linejoin="round">"##
+    );
+    for ch in s.chars() {
+        if ch == '-' {
+            let my = y + h * 0.5;
+            let _ = write!(out, r##"<line x1="{x:.2}" y1="{my:.2}" x2="{:.2}" y2="{my:.2}"/>"##, x + w * 0.8);
+            x += w * 1.1;
+        } else if let Some(d) = ch.to_digit(10) {
+            write_vector_digit_raw(out, d as u8, x, y, w, h);
+            x += w * 1.25;
+        }
+    }
+    out.push_str("</g>");
 }
 
 /// Compose two PNG images side by side into one PNG for direct visual A/B comparison
@@ -1723,6 +1836,15 @@ fn count_short_sections(plan: &Design) -> usize {
 
 /// Draw a clean crisp vector digit `0..=9` inside box `(x, y, w, h)` using SVG `<path>`.
 fn write_vector_digit(out: &mut String, digit: u8, x: f64, y: f64, w: f64, h: f64, sw: f64) {
+    let _ = write!(
+        out,
+        r##"<g fill="none" stroke="#ffffff" stroke-width="{sw:.2}" stroke-linecap="round" stroke-linejoin="round">"##
+    );
+    write_vector_digit_raw(out, digit, x, y, w, h);
+    out.push_str("</g>");
+}
+
+fn write_vector_digit_raw(out: &mut String, digit: u8, x: f64, y: f64, w: f64, h: f64) {
     let xm = x + w * 0.5;
     let xr = x + w;
     let ym = y + h * 0.5;
@@ -1736,10 +1858,7 @@ fn write_vector_digit(out: &mut String, digit: u8, x: f64, y: f64, w: f64, h: f6
             let cmd = if i == 0 { 'M' } else { 'L' };
             let _ = write!(out, "{cmd}{px:.2},{py:.2} ");
         }
-        let _ = write!(
-            out,
-            r##"" fill="none" stroke="#ffffff" stroke-width="{sw:.2}" stroke-linecap="round" stroke-linejoin="round"/>"##
-        );
+        out.push_str(r##""/>"##);
     };
     match digit {
         0 => seg(&[(x, y), (xr, y), (xr, yb), (x, yb), (x, y)]),

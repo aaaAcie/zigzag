@@ -68,7 +68,7 @@ Your authority is FINAL: Rust's initial vectorization only produces a DRAFT GEOM
        - Narrow (< 1.8 mm): `["center"]` (or `[]` when sitting on top of a solid base fill).
        - Medium (1.8–3.5 mm): `["contour"]` or `["center", "contour"]`.
        - Wide (3.5–7.0 mm): `["contour", "zigzag"]`.
-     * For organic slant or knit fabrics, set `lean` (5°–20°).
+     * Outer satin borders and outlines MUST stay strictly perpendicular to the contour (`lean: 0.0`, `spacing: 0.36–0.44`, `width >= 1.4 mm`). NEVER set `lean` on an outer border—angled stitches on a closed border twist it into an unnatural diagonal rope!
    - TATAMI FILL (`kind: "fill"`, `spacing: 0.38–0.44`, `len: 3.5–4.5`, `pull: 0.15–0.30`):
      * IDEAL for wide areas > 6.5 mm, backgrounds, flat matte bodies, AND narrow sibling shapes (like small leaf spots or petals) that must stay visually consistent with larger `fill` siblings!
      * Keep `underlay: true` on primary base/ground fills so fabric does not show through or pucker.
@@ -157,8 +157,10 @@ pub const CRAFT_OPS_SCHEMA_DESC: &str = r##"Reply with STRICT JSON ONLY (no mark
     //    {"op": "reorder_object", "index": 4, "to": 10}
     // 7. Reorder safely by color to cut thread changes without breaking occlusion:
     //    {"op": "group_colors"}
-    // 8. Add a clean satin outer border around the foreground (or specific object index):
-    //    {"op": "add_border_satin", "width_mm": 2.0, "color": "#1a2b1c", "spacing": 0.45}
+    // 8. Add a clean satin outer border around the foreground (pass `"segmented": true` or `"color": "auto"` for a variegated color-changing rim matching each lobe's color!):
+    //    {"op": "add_border_satin", "width_mm": 1.6, "color": "#1a2b1c"|"auto", "segmented": false, "spacing": 0.40}
+    // 8b. Draw a custom structural satin/run curve by millimeter coordinates (read exact `(x_mm, y_mm)` from the blue 10 mm grid on the Set-of-Mark image + `bounds_mm`! Use for raised same-color leaf midribs, flower stems, whiskers, creases, or structural accents that color segmentation cannot separate!):
+    //    {"op": "add_stroke_path", "points_mm": [[0.0, -32.0], [1.0, 0.0], [-0.5, 34.0]], "kind": "satin"|"run", "width_mm": 1.8, "taper_start": 0.65, "taper_end": 1.0, "color": "#a8d828", "spacing": 0.40, "repeats": 3, "smooth": true}
     // 9. Remove auto-generated outer border paths (`edge_*`) if they hurt the aesthetic:
     //    {"op": "remove_outer_borders"}
     // 10. Smooth jagged outlines slightly (tol_mm: 0.10..0.40):
@@ -184,7 +186,8 @@ The user speaks in plain everyday language (never expecting stitch jargon). Use 
 
 Key user intents -> exact tool mappings:
 - "再压减剪线 / 降到个位数 / 太碎了": call `consolidate_low_trims` (`aggressive: true`) + `patch_first_order` (`aggressive: true`) + `group_colors` + `optimize_routes`, and merge any tiny non-focal fragments. Explain honestly if bare-cloth gaps require a few unavoidable trims.
-- "加外包边 / 徽章感 / 立体描边": call `add_border_satin` with tasteful width (`1.5–2.6 mm`) and darkest harmonizing thread color.
+- "加外包边 / 徽章感 / 立体描边 / 分段变色包边": call `add_border_satin` with tasteful width (`1.4–2.4 mm`); pass `"segmented": true` / `"color": "auto"` when the artwork edge naturally changes color along lobes!
+- "补画主叶脉 / 花茎 / 胡须 / 立体结构线": read exact `(x_mm, y_mm)` coordinates from the blue 10 mm grid on the SoM image and call `add_stroke_path` (`kind: "satin"` with optional `taper_start`/`taper_end` for tapered raised ribs, or `kind: "run"` for fine lines)!
 - "去掉外包边 / 自然边缘": call `remove_outer_borders`.
 - "合并相近色 / 少换几次线 / 斑点统一颜色": check `near_duplicate_colors` & `color_groups`, call `recolor_merge` on all redundant shades + `merge_objects` on touching fragments + `group_colors`.
 - "统一同类针法 / 尖端那两个圈改成和其他斑点一样的实心填充": check `mixed_stitch_groups` & `color_groups`, call `set_object` on ALL outlier indices with `kind: "fill"` (automatically converts closed strokes & 2-rail satins into solid fills!) and matching `angle`/`spacing`/`feather`/`underlay`.

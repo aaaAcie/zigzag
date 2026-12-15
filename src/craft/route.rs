@@ -1160,6 +1160,7 @@ pub fn skeletonize_thin_outlines_to_strokes(
             && t_exp <= base_exp
             && t_peak <= base_peak.max(8.5) + 1.8
             && t_stitches >= (base_stitches as f64 * 0.45) as usize
+            && preserves_visible_colors(&base_plan, &trial_plan)
         {
             if before_trims_total.is_none() {
                 before_trims_total = Some(base_trims);
@@ -2086,7 +2087,10 @@ fn is_thin_outline_fill(s: &Shape, aggressive: bool) -> bool {
         return false;
     }
     let est_w_mm = 2.0 * area_mm2 / perim_mm;
-    let max_w = if aggressive { 1.45 } else { 1.15 };
+    // Physical 40wt thread limit: only truly hairline strokes (<= 0.90 mm, ~2 thread
+    // diameters where Tatami fill cannot sew cleanly) qualify for skeletonization into
+    // a single-centerline run. Wider organic patches (1.0+ mm) stay solid fills!
+    let max_w = if aggressive { 0.95 } else { 0.85 };
     if est_w_mm < 0.20 || est_w_mm > max_w {
         return false;
     }
