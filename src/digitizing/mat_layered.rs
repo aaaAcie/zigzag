@@ -1220,11 +1220,33 @@ pub(super) fn mat_layered_svg(
                 raw_cols[i] = c;
             }
         }
-        // Circular majority smoothing (radius 3 vertices).
+        // Snap sampled pixel color to distinct rim anchor colors (merging close shades
+        // with ΔE <= 36 such as two dark greens so the border never shatters into 20+ fragments).
+        let mut rim_anchors: Vec<[u8; 3]> = Vec::new();
+        for &c in &emitted_colors {
+            if rim_anchors
+                .iter()
+                .all(|&a| crate::formats::perceptual_distance(c, a) > 36.0)
+            {
+                rim_anchors.push(c);
+            }
+        }
+        if rim_anchors.is_empty() {
+            rim_anchors.push(fallback_edge_color);
+        }
+        for c in &mut raw_cols {
+            if let Some(best) = rim_anchors.iter().copied().min_by(|&a, &b| {
+                crate::formats::perceptual_distance(*c, a)
+                    .total_cmp(&crate::formats::perceptual_distance(*c, b))
+            }) {
+                *c = best;
+            }
+        }
+        // Circular majority smoothing (radius 5 vertices).
         let mut smooth_cols = raw_cols.clone();
         for i in 0..n {
             let mut counts: Vec<([u8; 3], usize)> = Vec::new();
-            for d in -3isize..=3 {
+            for d in -5isize..=5 {
                 let c = raw_cols[((i as isize + d).rem_euclid(n as isize)) as usize];
                 if let Some(e) = counts.iter_mut().find(|(ec, _)| *ec == c) {
                     e.1 += 1;
@@ -1236,7 +1258,8 @@ pub(super) fn mat_layered_svg(
                 smooth_cols[i] = best_c;
             }
         }
-        // Group contiguous same-color runs and merge tiny segments (< 7 mm) to avoid noisy trims.
+        // Group contiguous same-color runs and merge short segments (< 16 mm, or > 6 total
+        // arcs) so variegated borders stay sleek and low-trim instead of shattering!
         let mut runs: Vec<([u8; 3], Vec<usize>)> = Vec::new();
         for (i, &c) in smooth_cols.iter().enumerate() {
             if let Some(last) = runs.last_mut()
@@ -1253,22 +1276,24 @@ pub(super) fn mat_layered_svg(
             merged.extend_from_slice(&runs[0].1);
             runs[0].1 = merged;
         }
-        let min_seg_px = 7.0 * px_per_mm;
+        let min_seg_px = 16.0 * px_per_mm;
         let run_len_px = |idxs: &[usize]| -> f64 {
             idxs.windows(2)
                 .map(|w| pts[w[0]].dist(pts[w[1]]))
                 .sum::<f64>()
         };
         while runs.len() > 1 {
-            let Some((short_i, _)) = runs
+            let shortest = runs
                 .iter()
                 .enumerate()
                 .map(|(i, (_, idxs))| (i, run_len_px(idxs)))
-                .filter(|&(_, len)| len < min_seg_px)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-            else {
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            let Some((short_i, short_len)) = shortest else {
                 break;
             };
+            if short_len >= min_seg_px && runs.len() <= 6 {
+                break;
+            }
             let removed = runs.remove(short_i);
             let target = if short_i == 0 { runs.len() - 1 } else { short_i - 1 };
             runs[target].1.extend(removed.1);
@@ -1307,6 +1332,17 @@ pub(super) fn mat_layered_svg(
             .unwrap();
             edge_seq += 1;
         } else {
+            // Group same-color border arcs together so segmented borders add at most
+            // 1 color block per distinct rim color instead of alternating every segment!
+            runs.sort_by_key(|(c, _)| {
+                (
+                    emitted_colors
+                        .iter()
+                        .position(|ec| ec == c)
+                        .unwrap_or(usize::MAX),
+                    *c,
+                )
+            });
             for (c, idxs) in runs {
                 if idxs.len() < 2 {
                     continue;

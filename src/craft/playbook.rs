@@ -33,8 +33,8 @@ Think from the FIRST PRINCIPLES of physical 40wt embroidery thread (~0.4 mm diam
      * "simplify_speckles": aggressively merges noisy mottling on complex multi-tone images when using block/contour modes.
 
 4. OUTER BORDER DECISION (`wants_outer_border`):
-   - TRUE only for badges, patches, stickers, or illustrations that visually have a clear outer outline (typical width: 1.2–1.8 mm for delicate botanical/graphic outline, 2.5–4.0 mm for patch merrowed/satin border).
-   - FALSE for borderless illustrations, realistic animals/fur, open-silhouette logos, or text-only artwork where adding an artificial outline would ruin the aesthetic.
+   - TRUE for badges, patches, stickers, illustrations with a clear outer outline, AND **real embroidery patch photos (`embroidery_photo`) whose perimeter clearly has a raised satin/merrowed locking edge** (even on organic leaves or flowers!). Typical width: 1.4–2.0 mm for delicate botanical/graphic outline, 2.5–4.0 mm for patch merrowed/satin border.
+   - FALSE ONLY for genuinely borderless illustrations, realistic fur/hair fading into cloth, open-silhouette logos, or text-only artwork where adding an artificial outline would ruin the aesthetic.
 "#;
 
 /// Master digitizer craft knowledge injected into Stage 3 (Object-level Craft Planning)
@@ -187,6 +187,7 @@ The user speaks in plain everyday language (never expecting stitch jargon). Use 
 Key user intents -> exact tool mappings:
 - "再压减剪线 / 降到个位数 / 太碎了": call `consolidate_low_trims` (`aggressive: true`) + `patch_first_order` (`aggressive: true`) + `group_colors` + `optimize_routes`, and merge any tiny non-focal fragments. Explain honestly if bare-cloth gaps require a few unavoidable trims.
 - "加外包边 / 徽章感 / 立体描边 / 分段变色包边": call `add_border_satin` with tasteful width (`1.4–2.4 mm`); pass `"segmented": true` / `"color": "auto"` when the artwork edge naturally changes color along lobes!
+- "包边统一成一种颜色（如全部改深绿）": ALWAYS call `add_border_satin` (`segmented: false`, `color: "#..."`) instead of just recoloring individual `edge_*` arcs—this replaces all fragmented border arcs with ONE single continuous 0-trim closed satin border!
 - "补画主叶脉 / 花茎 / 胡须 / 立体结构线": read exact `(x_mm, y_mm)` coordinates from the blue 10 mm grid on the SoM image and call `add_stroke_path` (`kind: "satin"` with optional `taper_start`/`taper_end` for tapered raised ribs, or `kind: "run"` for fine lines)!
 - "去掉外包边 / 自然边缘": call `remove_outer_borders`.
 - "合并相近色 / 少换几次线 / 斑点统一颜色": check `near_duplicate_colors` & `color_groups`, call `recolor_merge` on all redundant shades + `merge_objects` on touching fragments + `group_colors`.

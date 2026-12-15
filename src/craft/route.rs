@@ -428,7 +428,6 @@ fn build_planar_finalists(
     if doc.shapes.len() < 4 || max_finalists == 0 {
         return Vec::new();
     }
-    // Preserve soft feathered layered blends unless explicitly requested for trim crunch.
     let has_heavy_feathering = doc
         .shapes
         .iter()
@@ -441,10 +440,18 @@ fn build_planar_finalists(
 
     let mut planar = doc.clone();
     planar.settings.remove_overlaps = true;
+    // First-principles fusion of Feathering + Patch-First Underpathing:
+    // NEVER wipe `feather` to 0.0! Keep Random Long-Short feathering alive (capped at
+    // 1.2 mm so teeth interlock softly across the seam overlap without opening bare cloth),
+    // so scattered patches sew FIRST (hiding travel under the later connected fills ->
+    // single-digit trims!) while keeping soft organic needle-painting edges!
     if has_heavy_feathering {
         for s in &mut planar.shapes {
-            if matches!(s.geometry, Geometry::Fill { .. }) {
-                s.params.feather = Some(0.0);
+            if matches!(s.geometry, Geometry::Fill { .. })
+                && let Some(f) = s.params.feather
+                && f > 1.2
+            {
+                s.params.feather = Some(1.2);
             }
         }
     }
@@ -473,7 +480,8 @@ fn build_planar_finalists(
         }
         if let Geometry::Fill { rings, rule } = &planar.shapes[i].geometry {
             let pull_mm = planar.shapes[i].params.pull.unwrap_or(0.20).clamp(0.15, 0.45);
-            let seam_inset_u = -((pull_mm + 0.25) * 10.0);
+            let extra_overlap = if has_heavy_feathering { 0.35 } else { 0.25 };
+            let seam_inset_u = -((pull_mm + extra_overlap) * 10.0);
             let shrunk = boolean::offset(rings, *rule, seam_inset_u);
             if !shrunk.is_empty() {
                 inset_above[i] = Some(shrunk);
@@ -668,8 +676,19 @@ fn build_post_carve_occlusion_dag(doc: &Document) -> (Vec<Vec<usize>>, Vec<usize
     (adj, in_deg, is_border)
 }
 
-/// True if earlier shape `lower` still significantly overlaps later shape `upper`
-/// after planar carving, meaning swapping them would bury `upper` under `lower`.
+/// True if earlier shape `lower` still significantly overlaps later shape `upper`'s
+/// visible interior core after planar carving, meaning swapping them would bury
+/// `upper` under `lower`.
+///
+/// First-principles check:
+/// - Compute `upper_core = offset(upper, -seam_margin)` (the interior strictly inside
+///   the deliberate pull-comp seam overlap rim).
+/// - If `upper_core` is non-empty, `lower` only occludes `upper` when `lower` still
+///   covers `upper_core` (a cleanly carved patch has 0 core overlap even if its
+///   0.5 mm perimeter rim is 30–40% of its total area!).
+/// - If `upper_core` is empty (a thin vein or hairline < ~1.1 mm wide that could NOT
+///   be safely carved), any significant overlap with `upper` itself creates a hard
+///   occlusion edge `lower -> upper` so thin veins are NEVER buried!
 fn shapes_still_occlude(lower: &Shape, upper: &Shape, upper_area_mm2: f64) -> bool {
     match (&lower.geometry, &upper.geometry) {
         (
@@ -685,15 +704,25 @@ fn shapes_still_occlude(lower: &Shape, upper: &Shape, upper_area_mm2: f64) -> bo
             if lr.is_empty() || ur.is_empty() || upper_area_mm2 <= 1e-4 {
                 return false;
             }
-            let shared = boolean::pathfinder(
-                &[(lr.clone(), *lrule), (ur.clone(), *urule)],
-                PathOp::Intersect,
-            );
-            let overlap_mm2: f64 = shared.iter().map(|r| boolean::ring_area(r) / 100.0).sum();
-            // A cleanly carved fill only shares a thin ~0.45 mm pull-comp seam rim (< 22% of
-            // a broad patch). Anything >= 22% (e.g. uncarved thin veins, narrow details, or
-            // intentionally stacked fills) is a real occlusion dependency!
-            overlap_mm2 >= 0.25 && (overlap_mm2 / upper_area_mm2) >= 0.22
+            let pull_mm = upper.params.pull.unwrap_or(0.20).clamp(0.15, 0.45);
+            let seam_margin_u = -((pull_mm + 0.40) * 10.0);
+            let core = boolean::offset(ur, *urule, seam_margin_u);
+            let core_area_mm2: f64 = core.iter().map(|r| boolean::ring_area(r) / 100.0).sum();
+            if core_area_mm2 >= 0.4 {
+                let shared = boolean::pathfinder(
+                    &[(lr.clone(), *lrule), (core, FillRule::EvenOdd)],
+                    PathOp::Intersect,
+                );
+                let overlap_mm2: f64 = shared.iter().map(|r| boolean::ring_area(r) / 100.0).sum();
+                overlap_mm2 >= 0.25 && (overlap_mm2 / core_area_mm2) >= 0.15
+            } else {
+                let shared = boolean::pathfinder(
+                    &[(lr.clone(), *lrule), (ur.clone(), *urule)],
+                    PathOp::Intersect,
+                );
+                let overlap_mm2: f64 = shared.iter().map(|r| boolean::ring_area(r) / 100.0).sum();
+                overlap_mm2 >= 0.20 && (overlap_mm2 / upper_area_mm2) >= 0.25
+            }
         }
         (Geometry::Fill { rings, rule }, Geometry::Stroke { lines, .. }) => {
             stroke_hits_fill(lines, rings, *rule)
@@ -1660,7 +1689,10 @@ pub fn polish_zero_trim_routes(
     if fast_base_trims > 3 {
         let mut united_doc = doc.clone();
         let united_count = unite_touching_same_color_fills(&mut united_doc, 3.5);
-        let planar_finalists = build_planar_finalists(&united_doc, extra_mm, false, 2);
+        // Enable DAG-safe Patch-First Underpathing while preserving soft feathering
+        // (never wipes feather to 0, never merges colors or deletes speckles, and
+        // strictly guarded by the post-carve occlusion DAG + visible color conservation gate).
+        let planar_finalists = build_planar_finalists(&united_doc, extra_mm, true, 2);
         for (mut fdoc, flabel) in planar_finalists {
             let skel_n =
                 skeletonize_thin_outlines_to_strokes(&mut fdoc, extra_mm, target_single_digit);
