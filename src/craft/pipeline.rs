@@ -643,25 +643,17 @@ pub fn auto_digitize(
 
     // Respect Stage 1 outer-border judgment cleanly:
     // - If Stage 1 says `wants_outer_border == false`, strip any auto-generated borders.
-    // - If Stage 1 says `wants_outer_border == true` and the base tracer didn't emit one
-    //   (such as pure image-faithful `mat_layered` or `preview`), add a clean single-loop
-    //   satin border at `border_width_mm` for Round 1 Chief Digitizer review!
+    // - If Stage 1 says `wants_outer_border == true`, do NOT blindly inject a generic
+    //   dark-color border here (which would double-stack on artworks that already have
+    //   their own colored scalloped rim traced as a Fill!). Stage 3 Round 1 Chief Digitizer
+    //   sees the rendered preview + `intake.wants_outer_border` and adds `add_border_satin`
+    //   with the exact right color only when an outer border is genuinely missing.
     let has_border = doc
         .shapes
         .iter()
-        .any(|s| s.id.starts_with("edge_") || s.id.contains("_border"));
+        .any(|s| s.id.starts_with("edge_") || s.id.contains("border"));
     if !intake.wants_outer_border && has_border {
         let _ = ops::apply_ops(&mut doc, &[json!({ "op": "remove_outer_borders" })]);
-    } else if intake.wants_outer_border && !has_border {
-        let _ = ops::apply_ops(
-            &mut doc,
-            &[json!({
-                "op": "add_border_satin",
-                "width_mm": intake.border_width_mm,
-                "spacing": 0.40,
-                "segmented": false
-            })],
-        );
     }
 
     // Deterministic silhouette-coverage safety net: if an organic/distance-field strategy

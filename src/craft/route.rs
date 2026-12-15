@@ -118,7 +118,6 @@ fn plan_design_fast(doc: &Document, extra_running_mm: f64) -> Design {
         .map(|s| s.id.clone())
         .collect();
     let mut options = doc.plan_options();
-    options.fill_graph_objects = fill_ids;
     options.allow_reorder_ordered = true;
     // Angles are already optimized once up-front by `optimize_internal_trim_angles`;
     // keeping `angle_route_window_deg = 0.0` avoids 5x redundant `tatami()` calls inside route trials.
@@ -127,11 +126,12 @@ fn plan_design_fast(doc: &Document, extra_running_mm: f64) -> Design {
         options.retrace_limit = extra_running_mm.clamp(0.0, 25.0) * 10.0;
         // Connected holed Tatami fills route internally with 0 trims via
         // multi-ring edge-walk in full optimization; enable it during fast
-        // candidate ranking so patch-first carved bases are scored accurately.
+        // candidate ranking (without heavy iterative fill-graph replay) so
+        // patch-first carved bases are scored accurately in milliseconds.
         options.fill_edge_walk_internal = (0..doc.shapes.len()).collect();
     }
-    let (fg_plan, _) = design::guarded_fill_graph(&doc.name, &doc.shapes, &options);
-    fg_plan
+    let _ = fill_ids;
+    design::plan(&doc.name, &doc.shapes, &options)
 }
 
 /// Guarantees never returning more trims than a plain `doc.plan()`.
@@ -482,13 +482,14 @@ fn build_planar_finalists(
             continue;
         }
         if let Geometry::Fill { rings, rule } = &planar.shapes[i].geometry {
-            let pull_mm = planar.shapes[i].params.pull.unwrap_or(0.20).clamp(0.15, 0.45);
-            // Generous seam overlap (~0.60 mm per side) so carved neighbors lock tightly
-            // with zero bare-cloth cracks even after pull compensation.
-            let seam_inset_u = -((pull_mm + 0.40) * 10.0);
-            let shrunk = boolean::offset(rings, *rule, seam_inset_u);
-            if !shrunk.is_empty() {
-                inset_above[i] = Some(shrunk);
+            // Only carve lower fills under patches >= ~0.70 mm wide (so thin fill veins
+            // stay uncarved on top). Cut the hole at the exact visible boundary (0.0 mm
+            // inset): both adjacent fills already carry ~0.20 mm pull compensation, giving
+            // a symmetric ~0.40 mm seam lock in EITHER sewing order (zero bare-cloth cracks)
+            // without letting a later-sewn base_fill swallow small patches' visible area!
+            let core_check = boolean::offset(rings, *rule, -3.5);
+            if !core_check.is_empty() {
+                inset_above[i] = Some(rings.clone());
             }
         }
     }
@@ -550,9 +551,25 @@ fn build_planar_finalists(
     // directed edge `i -> j` that NO color ordering is allowed to violate!
     let (adj, in_deg, is_border) = build_post_carve_occlusion_dag(&planar);
 
+    // Measure per-color island count & area BEFORE planar carving so punching 30+ holes
+    // into a single connected `base_fill` doesn't fool the sorter into mistaking the
+    // carved base for a fragmented patch color!
+    let mut orig_islands: BTreeMap<[u8; 3], usize> = BTreeMap::new();
+    let mut orig_area: BTreeMap<[u8; 3], f64> = BTreeMap::new();
+    for s in &doc.shapes {
+        if s.params.kind == Some(Kind::Skip)
+            || s.id.starts_with("edge_")
+            || s.id.contains("border")
+        {
+            continue;
+        }
+        let c = effective_color(s);
+        *orig_islands.entry(c).or_default() += shape_outer_island_count(s);
+        *orig_area.entry(c).or_default() += shape_area_mm2(s);
+    }
+
     let mut color_first_pos: BTreeMap<[u8; 3], usize> = BTreeMap::new();
     let mut color_total_area: BTreeMap<[u8; 3], f64> = BTreeMap::new();
-    let mut color_islands: BTreeMap<[u8; 3], usize> = BTreeMap::new();
     for (i, s) in planar.shapes.iter().enumerate() {
         if s.params.kind == Some(Kind::Skip) || is_border[i] {
             continue;
@@ -560,41 +577,44 @@ fn build_planar_finalists(
         let c = effective_color(s);
         color_first_pos.entry(c).or_insert(i);
         *color_total_area.entry(c).or_default() += shape_area_mm2(s);
-        *color_islands.entry(c).or_default() += shape_outer_island_count(s);
     }
     if color_total_area.len() < 2 {
         return Vec::new();
     }
 
     let colors_vec: Vec<[u8; 3]> = color_total_area.keys().copied().collect();
-    let island_count = |c: &[u8; 3]| -> usize { color_islands.get(c).copied().unwrap_or(0) };
+    let island_count = |c: &[u8; 3]| -> usize { orig_islands.get(c).copied().unwrap_or(1) };
+    let pre_area = |c: &[u8; 3]| -> f64 { orig_area.get(c).copied().unwrap_or(0.0) };
 
+    // First-principles Patch-First ordering:
+    // 1. Multi-island scattered patch colors (orig_islands >= 2) sew FIRST so their
+    //    cross-island travel hides cleanly under the connected base sewn after them.
+    // 2. Single-island connected colors (orig_islands <= 1) sew AFTER patches, largest
+    //    base first and smaller outer rims/accents on top (never burying thin rims!).
     let mut order_patch_first = colors_vec.clone();
     order_patch_first.sort_by(|a, b| {
         let ca = island_count(a);
         let cb = island_count(b);
-        let la = luma_rgb(*a);
-        let lb = luma_rgb(*b);
-        let a_white = la > 218.0;
-        let b_white = lb > 218.0;
-        let a_dark = la < 68.0;
-        let b_dark = lb < 68.0;
-        if a_white && b_dark {
-            return std::cmp::Ordering::Less;
-        }
-        if a_dark && b_white {
-            return std::cmp::Ordering::Greater;
-        }
-        cb.cmp(&ca)
-            .then_with(|| lb.total_cmp(&la))
-            .then_with(|| color_total_area[a].total_cmp(&color_total_area[b]))
+        let a_multi = ca >= 2;
+        let b_multi = cb >= 2;
+        b_multi
+            .cmp(&a_multi)
+            .then_with(|| {
+                if a_multi {
+                    cb.cmp(&ca)
+                        .then_with(|| luma_rgb(*b).total_cmp(&luma_rgb(*a)))
+                        .then_with(|| pre_area(a).total_cmp(&pre_area(b)))
+                } else {
+                    pre_area(b).total_cmp(&pre_area(a))
+                }
+            })
     });
 
     let mut order_pure_conn = colors_vec.clone();
     order_pure_conn.sort_by(|a, b| {
         island_count(b)
             .cmp(&island_count(a))
-            .then_with(|| color_total_area[a].total_cmp(&color_total_area[b]))
+            .then_with(|| pre_area(a).total_cmp(&pre_area(b)))
     });
 
     let mut order_light_to_dark = colors_vec.clone();
@@ -708,8 +728,7 @@ fn shapes_still_occlude(lower: &Shape, upper: &Shape, upper_area_mm2: f64) -> bo
             if lr.is_empty() || ur.is_empty() || upper_area_mm2 <= 1e-4 {
                 return false;
             }
-            let pull_mm = upper.params.pull.unwrap_or(0.20).clamp(0.15, 0.45);
-            let seam_margin_u = -((pull_mm + 0.40) * 10.0);
+            let seam_margin_u = -3.5;
             let core = boolean::offset(ur, *urule, seam_margin_u);
             let core_area_mm2: f64 = core.iter().map(|r| boolean::ring_area(r) / 100.0).sum();
             if core_area_mm2 >= 0.4 {
@@ -840,8 +859,9 @@ pub fn visible_color_pixels(design: &Design, grid_size: usize) -> BTreeMap<[u8; 
     let span = b.width().max(b.height()).max(1.0);
     let scale = (grid_size as f64 - 2.0) / span;
     let mm_per_px = (span / 10.0) / (grid_size as f64 - 2.0);
-    // Physical 40wt thread radius (~0.22 mm) in raster pixels.
-    let rad = ((0.22 / mm_per_px).ceil() as isize).clamp(0, 2);
+    // Physical 40wt thread radius (~0.20 mm) in raster pixels (rounded to nearest
+    // pixel so a 0.40 mm stitch isn't inflated to a 1.9 mm 3x3 block on 100 mm designs).
+    let rad = ((0.20 / mm_per_px).round() as isize).clamp(0, 2);
     let w = grid_size;
     let h = grid_size;
     let mut canvas: Vec<Option<[u8; 3]>> = vec![None; w * h];
@@ -901,8 +921,8 @@ pub fn visible_color_pixels(design: &Design, grid_size: usize) -> BTreeMap<[u8; 
 /// was explicitly consolidated into a near-duplicate shade (`ΔE <= 32`) that is
 /// still visibly present in `cand`.
 pub fn preserves_visible_colors(base: &Design, cand: &Design) -> bool {
-    let base_cov = visible_color_pixels(base, 160);
-    let cand_cov = visible_color_pixels(cand, 160);
+    let base_cov = visible_color_pixels(base, 240);
+    let cand_cov = visible_color_pixels(cand, 240);
     let base_tot: usize = base_cov.values().sum();
     if base_tot < 20 {
         return true;
@@ -915,6 +935,15 @@ pub fn preserves_visible_colors(base: &Design, cand: &Design) -> bool {
         if cand_present.contains(col) {
             let cand_px = cand_cov.get(col).copied().unwrap_or(0);
             if cand_px * 100 < base_px * 78 {
+                if std::env::var_os("ZIGZAG_DEBUG_ROUTE").is_some() {
+                    eprintln!(
+                        "[vis-debug] color #{:02x}{:02x}{:02x} dropped: base_px={base_px} cand_px={cand_px} ({:.1}%)",
+                        col[0],
+                        col[1],
+                        col[2],
+                        100.0 * cand_px as f64 / base_px as f64
+                    );
+                }
                 return false;
             }
         } else {
@@ -1747,14 +1776,36 @@ pub fn polish_zero_trim_routes(
         vec![plan_design_optimized(&bracket[0].doc, extra_mm)]
     } else {
         std::thread::scope(|s| {
+            let t_phase = std::time::Instant::now();
             let handles: Vec<_> = bracket
                 .iter()
-                .map(|entry| s.spawn(|| plan_design_optimized(&entry.doc, extra_mm)))
+                .enumerate()
+                .map(|(bi, entry)| {
+                    s.spawn(move || {
+                        let ts = std::time::Instant::now();
+                        let res = plan_design_optimized(&entry.doc, extra_mm);
+                        if std::env::var_os("ZIGZAG_DEBUG_ROUTE").is_some() {
+                            eprintln!(
+                                "[route-timing] bracket[{bi}] ({}) took {:.2}s",
+                                entry.label,
+                                ts.elapsed().as_secs_f64()
+                            );
+                        }
+                        res
+                    })
+                })
                 .collect();
-            handles
+            let out = handles
                 .into_iter()
                 .map(|h| h.join().expect("route tournament thread"))
-                .collect()
+                .collect();
+            if std::env::var_os("ZIGZAG_DEBUG_ROUTE").is_some() {
+                eprintln!(
+                    "[route-timing] tournament total {:.2}s",
+                    t_phase.elapsed().as_secs_f64()
+                );
+            }
+            out
         })
     };
 
@@ -1797,7 +1848,7 @@ pub fn polish_zero_trim_routes(
         if c_exp > base_exp {
             continue;
         }
-        if c_peak > base_peak.max(8.5) + 1.8 {
+        if c_peak > base_peak.max(9.0) + 2.5 {
             continue;
         }
         if !c_vis {

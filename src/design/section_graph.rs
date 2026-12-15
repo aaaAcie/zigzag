@@ -215,7 +215,11 @@ pub(super) fn reconnect_cuts(
     mut replay: impl FnMut(&[(usize, bool)]) -> Vec<usize>,
 ) -> Order {
     let mut cuts = replay(&order);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(40);
     for _ in 0..2 {
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
         let mut pairs = Vec::new();
         for (k, &a) in cuts.iter().enumerate().filter(|(_, a)| **a > 0) {
             for &b in &cuts[k + 1..] {
@@ -228,6 +232,9 @@ pub(super) fn reconnect_cuts(
         pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut improved = false;
         for (_, a, b) in pairs.into_iter().take(8) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
             let mut trial = order.clone();
             trial[a..b].reverse();
             for (_, turned) in &mut trial[a..b] {
@@ -260,7 +267,11 @@ pub(super) fn repair_breaks(
     let mut cuts = replay(&order);
     let is_internal = |k| k != 0 || group_entry.is_some();
     let internal = |cuts: &[usize]| cuts.iter().filter(|&&k| is_internal(k)).count();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(40);
     for _ in 0..3 {
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
         let count = internal(&cuts);
         if count == 0 {
             break;
@@ -294,6 +305,9 @@ pub(super) fn repair_breaks(
         moves.dedup_by_key(|x| (x.0, x.1));
         let mut improved = false;
         for (a, b, _) in moves.into_iter().take(12) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
             let mut trial = order.clone();
             trial[a..b].reverse();
             for (_, turned) in &mut trial[a..b] {
@@ -333,8 +347,8 @@ pub(super) fn underpath_first(
     }
     // Time-budgeted convergence control (instead of an arbitrary section-count cutoff):
     // always optimize the highest-leverage cuts on any holed polygon regardless of hole count,
-    // stopping gracefully once converged or when the per-shape budget (200 ms) is reached.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
+    // stopping gracefully once converged or when the per-shape budget (60 ms) is reached.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(60);
     for _ in 0..remaining {
         if std::time::Instant::now() >= deadline {
             break;
@@ -364,7 +378,10 @@ pub(super) fn underpath_first(
         }
         trials.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut improved = false;
-        for (_, i, j, at, reverse) in trials.into_iter().take(36) {
+        for (_, i, j, at, reverse) in trials.into_iter().take(24) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
             let branch = (order[j].0, reverse);
             let line = oriented(pieces, order[i]);
             if !covered(line[at], oriented(pieces, branch)[0]) {
@@ -406,7 +423,11 @@ pub(super) fn repair_at_row_turns(
     mut replay: impl FnMut(&[Piece], &[(usize, bool)]) -> Vec<usize>,
 ) -> Order {
     let mut cuts = replay(pieces, &order);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(40);
     for _ in 0..2 {
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
         let mut candidates = Vec::new();
         for &cut in cuts.iter().filter(|&&k| k != 0) {
             let from = *oriented(pieces, order[cut - 1]).last().unwrap();
@@ -440,6 +461,9 @@ pub(super) fn repair_at_row_turns(
             })
             .take(48)
         {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
             let pts = oriented(pieces, order[at]);
             let left = Piece::reversible(pts[..=k].to_vec());
             let right = Piece::reversible(pts[k..].to_vec());

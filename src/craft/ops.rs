@@ -568,10 +568,7 @@ fn apply_add_border_satin(
         .shapes
         .iter()
         .enumerate()
-        .filter(|(_, s)| {
-            (s.id.starts_with("edge_") || s.id.contains("_border"))
-                && matches!(s.geometry, Geometry::Stroke { .. })
-        })
+        .filter(|(_, s)| s.id.starts_with("edge_") || s.id.contains("border"))
         .map(|(i, _)| i)
         .collect();
     if !existing_borders.is_empty() && existing_borders.len() < doc.shapes.len() {

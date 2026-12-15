@@ -6304,7 +6304,7 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                         && let Some(mut way) = rails.route(
                             prev,
                             start,
-                            opt.retrace_limit.max(opt.travel_route),
+                            opt.retrace_limit.max(opt.travel_route).max(600.0),
                             opt.max_jump_no_trim,
                         )
                     {
