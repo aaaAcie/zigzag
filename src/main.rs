@@ -103,29 +103,6 @@ enum Cmd {
     Fabrics,
     /// List the machines a design can be set up for (`--machine`).
     Machines,
-    /// List the Skitch conversation in a Bluetooth recording of Artspira
-    /// (iPhone PacketLogger .pklg, or Android btsnoop_hci.log), to work out
-    /// undocumented commands such as the machine settings.
-    Capture {
-        file: PathBuf,
-        /// Also the upload's data chunks and the status polling.
-        #[arg(long)]
-        all: bool,
-        /// Every ATT write, read and notification, not just the Skitch's.
-        #[arg(long)]
-        raw: bool,
-    },
-    /// Talk to a Brother Skitch (PP1) over Bluetooth.
-    Skitch {
-        #[command(subcommand)]
-        cmd: SkitchCmd,
-        /// Only connect to a machine whose Bluetooth name contains this.
-        #[arg(long, global = true)]
-        name: Option<String>,
-        /// Seconds to scan for the machine.
-        #[arg(long, global = true, default_value_t = 10)]
-        scan: u64,
-    },
     /// Serve the Web editor locally with native Rust tracing, planning, export and disk library.
     Serve {
         #[arg(long, default_value = "127.0.0.1")]
@@ -406,33 +383,6 @@ impl SettingsArgs {
     }
 }
 
-#[derive(Subcommand)]
-enum SkitchCmd {
-    /// Show machine model, firmware, hoop size and status.
-    Info,
-    /// Show status and sewing progress.
-    Status,
-    /// Read the machine's settings bytes; with --log, add them to a file and
-    /// show which bytes changed since the last line in it.
-    Settings {
-        /// What you changed in Artspira since the last read.
-        #[arg(long, default_value = "")]
-        label: String,
-        #[arg(long)]
-        log: Option<PathBuf>,
-    },
-    /// Convert an SVG and upload it.
-    Send {
-        input: PathBuf,
-        /// Trace the design outline after upload.
-        #[arg(long)]
-        trace: bool,
-        /// Start sewing after upload (and trace).
-        #[arg(long)]
-        sew: bool,
-    },
-}
-
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
@@ -583,34 +533,6 @@ fn main() -> Result<()> {
         Cmd::Machines => {
             for p in zigzag::machine::profile::builtin() {
                 println!("{}", machine_lines(p));
-            }
-        }
-        Cmd::Skitch { cmd, name, scan } => skitch(cmd, name, scan)?,
-        Cmd::Capture { file, all, raw } => {
-            use zigzag::machine::capture;
-            let bytes = std::fs::read(&file)?;
-            let atts = capture::read_att(&bytes)?;
-            if raw {
-                for a in &atts {
-                    println!(
-                        "{:9.3}  {:?} op 0x{:02x} handle 0x{:04x}  {}",
-                        a.t,
-                        a.dir,
-                        a.op,
-                        a.handle,
-                        capture::hex(&a.value, &[])
-                    );
-                }
-            } else {
-                let msgs = capture::skitch_messages(&atts);
-                if msgs.is_empty() {
-                    bail!(
-                        "no Skitch traffic found in {} ({} ATT operations); try --raw",
-                        file.display(),
-                        atts.len()
-                    );
-                }
-                print!("{}", capture::listing(&msgs, all));
             }
         }
         Cmd::Serve {
@@ -888,117 +810,6 @@ fn summary(d: &Design) {
             n
         );
     }
-}
-
-#[cfg(not(feature = "ble"))]
-fn skitch(_cmd: SkitchCmd, _name: Option<String>, _scan: u64) -> Result<()> {
-    bail!(
-        "this build has no Bluetooth support; rebuild with `cargo build --release --features ble`"
-    )
-}
-
-#[cfg(feature = "ble")]
-fn skitch(cmd: SkitchCmd, name: Option<String>, scan: u64) -> Result<()> {
-    use zigzag::machine::skitch::Skitch;
-    let rt = tokio::runtime::Runtime::new()?;
-    rt.block_on(async move {
-        // Convert before connecting so design errors show up immediately.
-        let design = match &cmd {
-            SkitchCmd::Send { input, .. } => Some(zigzag::design_from_svg(input)?),
-            _ => None,
-        };
-        eprintln!("scanning for Skitch…");
-        let m = Skitch::connect(std::time::Duration::from_secs(scan), name.as_deref()).await?;
-        let result = async {
-            match cmd {
-                SkitchCmd::Info => {
-                    let i = m.info().await?;
-                    let (status, err) = m.state().await?;
-                    println!("model:    {}", i.model);
-                    println!("serial:   {}", i.serial);
-                    println!("firmware: {}", i.software_version);
-                    println!(
-                        "area:     {} × {} mm",
-                        i.max_width as f64 / 10.0,
-                        i.max_height as f64 / 10.0
-                    );
-                    println!("status:   {status:?} (error 0x{err:02x})");
-                }
-                SkitchCmd::Settings { label, log } => {
-                    use zigzag::machine::capture;
-                    let now = m.settings().await?;
-                    let last = log
-                        .as_ref()
-                        .and_then(|f| std::fs::read_to_string(f).ok())
-                        .and_then(|t| t.lines().last().map(str::to_string))
-                        .and_then(|l| l.rsplit('\t').next().map(str::to_string))
-                        .map(|h| {
-                            h.split_whitespace()
-                                .filter_map(|b| {
-                                    u8::from_str_radix(b.trim_matches(['[', ']']), 16).ok()
-                                })
-                                .collect::<Vec<u8>>()
-                        });
-                    let marks = last
-                        .as_ref()
-                        .map(|l| capture::changed(l, &now))
-                        .unwrap_or_default();
-                    println!("{}", capture::hex(&now, &marks));
-                    if !marks.is_empty() {
-                        println!("changed: bytes {marks:?}");
-                    }
-                    if let Some(f) = log {
-                        use std::io::Write;
-                        let mut file = std::fs::OpenOptions::new()
-                            .create(true)
-                            .append(true)
-                            .open(&f)?;
-                        writeln!(file, "{label}\t{}", capture::hex(&now, &[]))?;
-                    }
-                }
-                SkitchCmd::Status => {
-                    let (status, err) = m.state().await?;
-                    let p = m.progress().await?;
-                    println!(
-                        "status: {status:?} (error 0x{err:02x}), stitch {}, {}s",
-                        p.current_stitch, p.current_time_s
-                    );
-                }
-                SkitchCmd::Send { trace, sew, .. } => {
-                    let d = design.unwrap();
-                    summary(&d);
-                    let info = m.info().await?;
-                    let b = d.bounds();
-                    if b.width() > info.max_width as f64 || b.height() > info.max_height as f64 {
-                        bail!(
-                            "design is {:.1} × {:.1} mm but the machine's area is {:.1} × {:.1} mm",
-                            b.width() / 10.0,
-                            b.height() / 10.0,
-                            info.max_width as f64 / 10.0,
-                            info.max_height as f64 / 10.0
-                        );
-                    }
-                    let pen = zigzag::formats::pen::encode(&d);
-                    eprintln!("uploading {} bytes…", pen.bytes.len());
-                    m.upload(&pen, |f| eprint!("\r  {:3.0}%", f * 100.0))
-                        .await?;
-                    eprintln!("\nuploaded");
-                    if trace {
-                        m.mask_trace().await?;
-                        eprintln!("tracing outline");
-                    }
-                    if sew {
-                        m.start_sewing().await?;
-                        eprintln!("sewing started");
-                    }
-                }
-            }
-            Ok::<_, anyhow::Error>(())
-        }
-        .await;
-        let _ = m.disconnect().await;
-        result
-    })
 }
 
 #[cfg(test)]

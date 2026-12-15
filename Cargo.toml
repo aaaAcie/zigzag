@@ -15,17 +15,6 @@ path = "src/lib.rs"
 name = "zigzag"
 path = "src/main.rs"
 
-# stdio ↔ HTTP bridge to the studio's MCP server (for clients that launch a command).
-[[bin]]
-name = "zigzag-mcp"
-path = "src/mcp_bridge.rs"
-
-# Visual editor (egui on OpenGL via glow). `cargo run --release --features gui --bin zigzag-studio`
-[[bin]]
-name = "zigzag-studio"
-path = "src/studio/main.rs"
-required-features = ["gui"]
-
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
@@ -33,19 +22,6 @@ usvg = "0.50"
 svgtypes = "0.15"
 # Glyph advances for the text caret (the version usvg itself uses).
 ttf-parser = "0.25"
-
-# Bluetooth upload to the Brother Skitch (PP1). Optional so the core
-# pipeline builds anywhere without Bluetooth system libraries.
-btleplug = { version = "0.13", optional = true }
-futures = { version = "0.3", optional = true }
-tokio = { version = "1", optional = true, features = ["rt-multi-thread", "macros", "time"] }
-uuid = { version = "1", optional = true, features = ["v4"] }
-
-# Editor UI. Only the glow (OpenGL) renderer is compiled in; no wgpu.
-eframe = { version = "0.37", optional = true, default-features = false, features = [
-    "glow", "default_fonts", "accesskit", "clipboard", "x11", "wayland", "__screenshot",
-] }
-rfd = { version = "0.17", optional = true }
 i_overlay = { version = "9", default-features = false }
 roxmltree = { version = "0.21", default-features = false }
 resvg = { version = "0.50", default-features = false }
@@ -58,16 +34,9 @@ tempfile = "3"
 vectorcraft-trace = { path = "vendor/vectorcraft-trace" }
 kurbo = "0.13"
 
-# HTTP server for `zigzag serve` and Studio helpers (native targets only).
+# HTTP server for `zigzag serve` (native targets only).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tiny_http = "0.12"
-
-# The macOS menu bar (studio). Elsewhere the menus are drawn in the window.
-[target.'cfg(target_os = "macos")'.dependencies]
-muda = { version = "0.21", default-features = false }
-objc2 = { version = "0.6", optional = true }
-objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "NSApplication", "NSImage"] }
-objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSData"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { version = "=0.2.129", optional = true }
@@ -75,9 +44,6 @@ wasm-bindgen = { version = "=0.2.129", optional = true }
 [features]
 web = ["dep:wasm-bindgen"]
 default = []
-gui = ["dep:eframe", "dep:rfd", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
-menu-check = ["gui", "dep:muda"]
-ble = ["dep:btleplug", "dep:futures", "dep:tokio", "dep:uuid", "dep:libdbus-sys"]
 
 # Tracing is slow unoptimized; keep it fast in debug builds and tests.
 [profile.dev.package.vectorcraft-trace]
@@ -102,16 +68,6 @@ lto = false
 codegen-units = 16
 incremental = true
 
-# On Linux, btleplug talks to BlueZ over D-Bus; vendoring libdbus avoids
-# needing libdbus-1-dev installed to build.
-[target.'cfg(target_os = "linux")'.dependencies]
-libdbus-sys = { version = "0.2", optional = true, features = ["vendored"] }
-# Lets the native menu code be compile-checked on Linux (needs GTK 3 dev files).
-muda = { version = "0.21", optional = true }
-
 # Embeds the app icon and version metadata in every ZigZag .exe on Windows.
 [target.'cfg(target_os = "windows")'.build-dependencies]
 winresource = "0.1"
-
-[dev-dependencies]
-egui_kittest = "0.37"
