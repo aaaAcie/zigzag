@@ -328,10 +328,17 @@ pub(super) fn underpath_first(
 ) -> Order {
     let mut incumbent = replay(pieces, &order);
     let remaining = incumbent.iter().filter(|&&k| k > 0).count();
-    if order.len() > 220 || remaining == 0 {
+    if remaining == 0 {
         return order;
     }
-    for _ in 0..remaining.min(20) {
+    // Time-budgeted convergence control (instead of an arbitrary section-count cutoff):
+    // always optimize the highest-leverage cuts on any holed polygon regardless of hole count,
+    // stopping gracefully once converged or when the per-shape budget (200 ms) is reached.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
+    for _ in 0..remaining {
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
         let mut trials = Vec::new();
         for (i, &host) in order.iter().enumerate() {
             let line = oriented(pieces, host);

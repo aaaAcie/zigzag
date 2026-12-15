@@ -641,14 +641,27 @@ pub fn auto_digitize(
         .context("解析基础几何 SVG 为刺绣文档失败")?;
     apply_document_target_settings(&mut doc, req);
 
-    // Respect Stage 1 outer-border judgment on auto-generated borders so Round 1 starts clean.
-    if !intake.wants_outer_border
-        && matches!(
-            intake.base_strategy,
-            TraceMode::Layered | TraceMode::Streamline | TraceMode::Contour
-        )
-    {
+    // Respect Stage 1 outer-border judgment cleanly:
+    // - If Stage 1 says `wants_outer_border == false`, strip any auto-generated borders.
+    // - If Stage 1 says `wants_outer_border == true` and the base tracer didn't emit one
+    //   (such as pure image-faithful `mat_layered` or `preview`), add a clean single-loop
+    //   satin border at `border_width_mm` for Round 1 Chief Digitizer review!
+    let has_border = doc
+        .shapes
+        .iter()
+        .any(|s| s.id.starts_with("edge_") || s.id.contains("_border"));
+    if !intake.wants_outer_border && has_border {
         let _ = ops::apply_ops(&mut doc, &[json!({ "op": "remove_outer_borders" })]);
+    } else if intake.wants_outer_border && !has_border {
+        let _ = ops::apply_ops(
+            &mut doc,
+            &[json!({
+                "op": "add_border_satin",
+                "width_mm": intake.border_width_mm,
+                "spacing": 0.40,
+                "segmented": false
+            })],
+        );
     }
 
     // Deterministic silhouette-coverage safety net: if an organic/distance-field strategy

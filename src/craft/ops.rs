@@ -1014,22 +1014,24 @@ fn segment_closed_ring_by_color(
         merged.extend_from_slice(head);
         *head = merged;
     }
-    // Merge runs shorter than 6.0 mm (60 units) into their neighbor to avoid fragmented trims.
+    // Merge runs shorter than 14 mm (140 units), or cap at <= 6 border arcs, to keep trims lean.
     let run_len_u = |idxs: &[usize]| -> f64 {
         idxs.windows(2)
             .map(|w| ring[w[0]].dist(ring[w[1]]))
             .sum::<f64>()
     };
     while runs.len() > 1 {
-        let Some((short_i, _)) = runs
+        let Some((short_i, short_len)) = runs
             .iter()
             .enumerate()
             .map(|(i, (_, idxs))| (i, run_len_u(idxs)))
-            .filter(|&(_, len)| len < 60.0)
             .min_by(|a, b| a.1.total_cmp(&b.1))
         else {
             break;
         };
+        if short_len >= 140.0 && runs.len() <= 6 {
+            break;
+        }
         let removed = runs.remove(short_i);
         let target = if short_i == 0 { runs.len() - 1 } else { short_i - 1 };
         runs[target].1.extend(removed.1);

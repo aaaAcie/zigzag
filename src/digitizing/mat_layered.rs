@@ -246,19 +246,12 @@ pub(super) fn mat_layered_svg(
         .map(|(&c, _)| c)
         .unwrap_or([30, 80, 30]);
 
-    // 3. Clean fill silhouette: inset `advice.borders` by -0.25 mm so every interior
-    // fill stitch (including pull compensation) stays strictly tucked underneath the
-    // 1.20 mm satin rim (inner rail at -0.60 mm, outer rail at +0.60 mm) with ZERO
-    // protrusion outside the border and ZERO gap inside it.
+    // 3. Exact 1:1 foreground silhouette (no artificial inward shrink for an
+    //    unsolicited border — outer satin borders are authored on demand by the
+    //    Chief Digitizer when the artwork actually calls for one!).
     let border_rings: Vec<Vec<P>> = advice.borders.iter().map(|b| b.points.clone()).collect();
     let silhouette: Vec<Vec<P>> = if !border_rings.is_empty() {
-        let inset =
-            crate::boolean::offset(&border_rings, crate::geom::FillRule::EvenOdd, -0.25 * px_per_mm);
-        if inset.is_empty() {
-            border_rings.clone()
-        } else {
-            inset
-        }
+        border_rings
     } else {
         mask_to_rings(&fg, w, h)
     };
@@ -1161,222 +1154,13 @@ pub(super) fn mat_layered_svg(
         }
     }
 
-    // 7. Continuous fine outer framing border — automatically color-segmented along
-    //    the real interior rim colors when the artwork edge spans multiple thread
-    //    colors (e.g. variegated Monstera deep-green lobes + lime-green tips), while
-    //    staying a single 0-trim closed loop on monochrome-rim artwork!
-    let fallback_edge_color = emitted_colors
-        .iter()
-        .copied()
-        .filter(|&c| c != base_color && luma(c) < 130.0)
-        .min_by(|&a, &b| luma(a).total_cmp(&luma(b)))
-        .unwrap_or(base_color);
-    let edge_width = cfg.border_width_mm * px_per_mm;
-    let mut edge_seq = 0usize;
-    let sample_rim_color = |px: f64, py: f64| -> Option<[u8; 3]> {
-        let xi = px.round() as isize;
-        let yi = py.round() as isize;
-        if xi < 0 || yi < 0 || (xi as usize) >= w || (yi as usize) >= h {
-            return None;
-        }
-        let owner = img.owners[yi as usize * w + xi as usize]?;
-        let raw_c = img.regions[owner.0].source_color;
-        // Snap sampled pixel color to the nearest actually emitted thread color.
-        emitted_colors
-            .iter()
-            .copied()
-            .min_by(|&a, &b| {
-                crate::formats::perceptual_distance(raw_c, a)
-                    .total_cmp(&crate::formats::perceptual_distance(raw_c, b))
-            })
-    };
-
-    for border in &advice.borders {
-        let pts = &border.points;
-        let n = pts.len();
-        if n < 3 {
-            continue;
-        }
-        let mut raw_cols = vec![fallback_edge_color; n];
-        for i in 0..n {
-            let prev = pts[(i + n - 1) % n];
-            let curr = pts[i];
-            let next = pts[(i + 1) % n];
-            let t = (next - prev).norm();
-            let nrm = P::new(-t.y, t.x);
-            let mut found = None;
-            // Probe closest to the real outer rim first (0.45 mm) so a ~1 mm colored
-            // rim (like a yellow-green leaf edge) is sampled accurately instead of
-            // jumping straight past it into the darker leaf interior!
-            for &d_mm in &[0.45, 0.85, 1.3] {
-                let d_px = d_mm * px_per_mm;
-                if let Some(c) = sample_rim_color(curr.x + nrm.x * d_px, curr.y + nrm.y * d_px) {
-                    found = Some(c);
-                    break;
-                }
-                if let Some(c) = sample_rim_color(curr.x - nrm.x * d_px, curr.y - nrm.y * d_px) {
-                    found = Some(c);
-                    break;
-                }
-            }
-            if let Some(c) = found {
-                raw_cols[i] = c;
-            }
-        }
-        // Snap sampled pixel color to distinct rim anchor colors (merging close shades
-        // with ΔE <= 36 such as two dark greens so the border never shatters into 20+ fragments).
-        let mut rim_anchors: Vec<[u8; 3]> = Vec::new();
-        for &c in &emitted_colors {
-            if rim_anchors
-                .iter()
-                .all(|&a| crate::formats::perceptual_distance(c, a) > 36.0)
-            {
-                rim_anchors.push(c);
-            }
-        }
-        if rim_anchors.is_empty() {
-            rim_anchors.push(fallback_edge_color);
-        }
-        for c in &mut raw_cols {
-            if let Some(best) = rim_anchors.iter().copied().min_by(|&a, &b| {
-                crate::formats::perceptual_distance(*c, a)
-                    .total_cmp(&crate::formats::perceptual_distance(*c, b))
-            }) {
-                *c = best;
-            }
-        }
-        // Circular majority smoothing (radius 5 vertices).
-        let mut smooth_cols = raw_cols.clone();
-        for i in 0..n {
-            let mut counts: Vec<([u8; 3], usize)> = Vec::new();
-            for d in -5isize..=5 {
-                let c = raw_cols[((i as isize + d).rem_euclid(n as isize)) as usize];
-                if let Some(e) = counts.iter_mut().find(|(ec, _)| *ec == c) {
-                    e.1 += 1;
-                } else {
-                    counts.push((c, 1));
-                }
-            }
-            if let Some((best_c, _)) = counts.into_iter().max_by_key(|&(_, cnt)| cnt) {
-                smooth_cols[i] = best_c;
-            }
-        }
-        // Group contiguous same-color runs and merge short segments (< 16 mm, or > 6 total
-        // arcs) so variegated borders stay sleek and low-trim instead of shattering!
-        let mut runs: Vec<([u8; 3], Vec<usize>)> = Vec::new();
-        for (i, &c) in smooth_cols.iter().enumerate() {
-            if let Some(last) = runs.last_mut()
-                && last.0 == c
-            {
-                last.1.push(i);
-            } else {
-                runs.push((c, vec![i]));
-            }
-        }
-        if runs.len() >= 2 && runs.first().unwrap().0 == runs.last().unwrap().0 {
-            let tail = runs.pop().unwrap().1;
-            let mut merged = tail;
-            merged.extend_from_slice(&runs[0].1);
-            runs[0].1 = merged;
-        }
-        let min_seg_px = 16.0 * px_per_mm;
-        let run_len_px = |idxs: &[usize]| -> f64 {
-            idxs.windows(2)
-                .map(|w| pts[w[0]].dist(pts[w[1]]))
-                .sum::<f64>()
-        };
-        while runs.len() > 1 {
-            let shortest = runs
-                .iter()
-                .enumerate()
-                .map(|(i, (_, idxs))| (i, run_len_px(idxs)))
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            let Some((short_i, short_len)) = shortest else {
-                break;
-            };
-            if short_len >= min_seg_px && runs.len() <= 6 {
-                break;
-            }
-            let removed = runs.remove(short_i);
-            let target = if short_i == 0 { runs.len() - 1 } else { short_i - 1 };
-            runs[target].1.extend(removed.1);
-            let mut coalesced: Vec<([u8; 3], Vec<usize>)> = Vec::new();
-            for (c, idxs) in runs {
-                if let Some(last) = coalesced.last_mut()
-                    && last.0 == c
-                {
-                    last.1.extend(idxs);
-                } else {
-                    coalesced.push((c, idxs));
-                }
-            }
-            if coalesced.len() >= 2 && coalesced.first().unwrap().0 == coalesced.last().unwrap().0 {
-                let tail = coalesced.pop().unwrap().1;
-                let mut merged = tail;
-                merged.extend_from_slice(&coalesced[0].1);
-                coalesced[0].1 = merged;
-            }
-            runs = coalesced;
-        }
-
-        if runs.len() <= 1 {
-            let [er, eg, eb] = runs.first().map(|(c, _)| *c).unwrap_or(fallback_edge_color);
-            let mut d = String::new();
-            for (k, pt) in pts.iter().enumerate() {
-                let cmd = if k == 0 { 'M' } else { 'L' };
-                write!(d, "{cmd}{:.2} {:.2} ", pt.x, pt.y).unwrap();
-            }
-            d.push('Z');
-            writeln!(
-                out,
-                "<path id=\"edge_{edge_seq}_satin_s={:.2}_pc=0_ul=none_t={er:02x}{eg:02x}{eb:02x}\" d=\"{d}\" fill=\"none\" stroke=\"#{er:02x}{eg:02x}{eb:02x}\" stroke-width=\"{edge_width:.3}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
-                cfg.border_spacing
-            )
-            .unwrap();
-            edge_seq += 1;
-        } else {
-            // Group same-color border arcs together so segmented borders add at most
-            // 1 color block per distinct rim color instead of alternating every segment!
-            runs.sort_by_key(|(c, _)| {
-                (
-                    emitted_colors
-                        .iter()
-                        .position(|ec| ec == c)
-                        .unwrap_or(usize::MAX),
-                    *c,
-                )
-            });
-            for (c, idxs) in runs {
-                if idxs.len() < 2 {
-                    continue;
-                }
-                let [er, eg, eb] = c;
-                let mut d = String::new();
-                for (k, &idx) in idxs.iter().enumerate() {
-                    let pt = pts[idx];
-                    let cmd = if k == 0 { 'M' } else { 'L' };
-                    write!(d, "{cmd}{:.2} {:.2} ", pt.x, pt.y).unwrap();
-                }
-                // Overlap 1 vertex into next segment so color-segmented joints never gap.
-                if let Some(&last_idx) = idxs.last() {
-                    let pt = pts[(last_idx + 1) % n];
-                    write!(d, "L{:.2} {:.2} ", pt.x, pt.y).unwrap();
-                }
-                writeln!(
-                    out,
-                    "<path id=\"edge_{edge_seq}_satin_s={:.2}_pc=0_ul=none_t={er:02x}{eg:02x}{eb:02x}\" d=\"{d}\" fill=\"none\" stroke=\"#{er:02x}{eg:02x}{eb:02x}\" stroke-width=\"{edge_width:.3}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
-                    cfg.border_spacing
-                )
-                .unwrap();
-                edge_seq += 1;
-            }
-        }
-    }
-
-    // Real veins/stems are traced directly from image pixels & skeletons above;
-    // do NOT synthesize a speculative central `main_vein_satin` bar that can
-    // hallucinate a fake vertical stripe across non-symmetric subjects.
-    let lines = stroke_seq + edge_seq;
+    // 7. Pure image-faithful vectorization: do NOT unconditionally wrap every
+    //    subject in a synthetic `edge_*_satin` border (which clashes with artwork
+    //    that already has its own colored edge or borderless organic silhouettes).
+    //    Outer satin borders are added explicitly via `add_border_satin` ONLY when
+    //    the Chief Digitizer decides the design needs a locking border!
+    let _ = &emitted_colors;
+    let lines = stroke_seq;
     let h_mm = h as f64 * width_mm / w as f64;
     (
         format!(
