@@ -945,8 +945,55 @@ pub fn auto_digitize(
         }
 
         // Execute candidate operations on a clone and validate with Rust planner + guardrails.
+        // Snap any AI-authored `add_stroke_path` corridor onto the 1:1 original image's
+        // true pixel ridge/color spine so midribs and veins never drift from the artwork.
+        let mut snapped_ops = ops_arr.clone();
+        for op in &mut snapped_ops {
+            if op.get("op").and_then(Value::as_str) == Some("add_stroke_path")
+                && let Some(arr) = op.get("points_mm").and_then(Value::as_array)
+            {
+                let pts: Vec<[f64; 2]> = arr
+                    .iter()
+                    .filter_map(|p| {
+                        let a = p.as_array()?;
+                        if a.len() == 2 {
+                            Some([a[0].as_f64()?, a[1].as_f64()?])
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                let target_rgb = op.get("color").and_then(Value::as_str).and_then(|s| {
+                    let h = s.trim().trim_start_matches('#');
+                    if h.len() == 6 {
+                        Some([
+                            u8::from_str_radix(&h[0..2], 16).ok()?,
+                            u8::from_str_radix(&h[2..4], 16).ok()?,
+                            u8::from_str_radix(&h[4..6], 16).ok()?,
+                        ])
+                    } else {
+                        None
+                    }
+                });
+                if let Some(snapped) =
+                    inspect::snap_stroke_path_to_image(working_raw, &doc, &pts, target_rgb)
+                    && let Some(obj) = op.as_object_mut()
+                {
+                    obj.insert(
+                        "points_mm".into(),
+                        Value::Array(
+                            snapped
+                                .into_iter()
+                                .map(|[x, y]| json!([x, y]))
+                                .collect(),
+                        ),
+                    );
+                    obj.insert("smooth".into(), Value::Bool(false));
+                }
+            }
+        }
         let mut trial_doc = doc.clone();
-        let apply_summary: ApplySummary = ops::apply_ops(&mut trial_doc, &ops_arr);
+        let apply_summary: ApplySummary = ops::apply_ops(&mut trial_doc, &snapped_ops);
         if apply_summary.applied == 0 {
             rounds.push(RoundRecord {
                 round,

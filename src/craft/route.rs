@@ -541,6 +541,27 @@ fn build_planar_finalists(
     if !dead_indices.is_empty() {
         let _ = planar.delete_many(&dead_indices);
     }
+    // First-principles bare-cloth coverage invariant: once lower fills have been
+    // carved away beneath upper fills, those upper fills now sit DIRECTLY on bare
+    // cloth! A 40wt thread is ~0.40 mm wide, so any fill on bare cloth with
+    // spacing > 0.40 mm or no underlay will expose bare-cloth slivers between rows.
+    // Tighten spacing to <= 0.40 mm and enable underlay on broad carved fills.
+    if !path_edits.is_empty() || !dead_indices.is_empty() {
+        for s in &mut planar.shapes {
+            if matches!(s.geometry, Geometry::Fill { .. })
+                && s.params.kind != Some(Kind::Skip)
+                && !s.id.starts_with("edge_")
+                && !s.id.contains("border")
+            {
+                if s.params.spacing.is_some_and(|sp| sp > 0.40) {
+                    s.params.spacing = Some(0.40);
+                }
+                if shape_area_mm2(s) >= 4.0 && s.params.underlay == Some(false) {
+                    s.params.underlay = Some(true);
+                }
+            }
+        }
+    }
     let _ = planar.sync();
     let _ = unite_touching_same_color_fills(&mut planar, 3.5);
 
@@ -1739,16 +1760,13 @@ pub fn polish_zero_trim_routes(
         // (never wipes feather to 0, never merges colors or deletes speckles, and
         // strictly guarded by the post-carve occlusion DAG + visible color conservation gate).
         let planar_finalists = build_planar_finalists(&united_doc, extra_mm, true, 2);
-        for (mut fdoc, flabel) in planar_finalists {
-            let skel_n =
-                skeletonize_thin_outlines_to_strokes(&mut fdoc, extra_mm, target_single_digit);
-            let mut desc = flabel.to_string();
-            if let Some(sn) = skel_n {
-                desc.push_str(&format!("；{sn}"));
-            }
+        // NEVER run `skeletonize_thin_outlines_to_strokes` on carved planar finalists:
+        // once the supporting base_fill has been carved away beneath a patch, thinning
+        // that patch into a 0.6 mm run wire opens bare-cloth holes!
+        for (fdoc, flabel) in planar_finalists {
             bracket.push(BracketEntry {
                 doc: fdoc,
-                label: desc,
+                label: flabel.to_string(),
             });
         }
         if united_count > 0 {
