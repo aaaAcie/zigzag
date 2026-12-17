@@ -159,7 +159,7 @@ pub const CRAFT_OPS_SCHEMA_DESC: &str = r##"Reply with STRICT JSON ONLY (no mark
     //    {"op": "group_colors"}
     // 8. Add a clean satin outer border around the foreground (pass `"segmented": true` or `"color": "auto"` for a variegated color-changing rim matching each lobe's color!):
     //    {"op": "add_border_satin", "width_mm": 1.6, "color": "#1a2b1c"|"auto", "segmented": false, "spacing": 0.40}
-    // 8b. Draw a custom structural satin/run curve by millimeter coordinates (read exact `(x_mm, y_mm)` from the blue 10 mm grid on the Set-of-Mark image + `bounds_mm`! Use for raised same-color leaf midribs, flower stems, whiskers, creases, or structural accents that color segmentation cannot separate! Match real visual width: e.g. `width_mm: 2.4–3.2` for a bold leaf midrib/stem on an 80mm design):
+    // 8b. Draw a custom structural satin/run curve by millimeter coordinates (read `(x_mm, y_mm)` from the blue 10 mm grid + `bounds_mm`. Tool contract: the engine automatically snaps the path laterally ±4.5 mm onto the 1:1 original image's true ridge/color spine, but does NOT auto-extend or auto-trim your start/end endpoints—choose endpoints accurately by inspecting the original image and 1:1 overlay):
     //    {"op": "add_stroke_path", "points_mm": [[0.0, -32.0], [1.0, 0.0], [-0.5, 34.0]], "kind": "satin"|"run", "width_mm": 2.6, "taper_start": 0.55, "taper_end": 1.0, "color": "#a8d828", "spacing": 0.38, "repeats": 3, "smooth": true}
     // 9. Remove auto-generated outer border paths (`edge_*`) if they hurt the aesthetic:
     //    {"op": "remove_outer_borders"}
