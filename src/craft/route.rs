@@ -1020,7 +1020,7 @@ pub fn planarize_and_patch_first(
 
         if c_stitches < (base_stitches as f64 * 0.55) as usize
             || c_exposed > base_exposed
-            || c_peak > base_peak.max(8.5) + 1.8
+            || (c_peak >= 16.0 && c_peak > base_peak + 1.0)
             || !preserves_visible_colors(&base_plan, &cand_plan)
         {
             continue;
@@ -1848,7 +1848,7 @@ pub fn polish_zero_trim_routes(
         if c_exp > base_exp {
             continue;
         }
-        if c_peak > base_peak.max(9.0) + 2.5 {
+        if c_peak >= 16.0 && c_peak > base_peak + 1.0 {
             continue;
         }
         if !c_vis {

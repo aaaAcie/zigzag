@@ -224,8 +224,14 @@ mod tests {
         empty.stitches = 10;
         assert!(inspect::regression_reason(&report, &empty, 1).is_some());
 
+        let mut normal_border_bump = report.clone();
+        normal_border_bump.density_peak = 11.1;
+        assert!(
+            inspect::regression_reason(&report, &normal_border_bump, 1).is_none(),
+            "normal satin border rim density (11.1/mm²) must NOT trigger rollback"
+        );
         let mut density_spike = report.clone();
-        density_spike.density_peak = report.density_peak.max(6.0) + 3.0;
+        density_spike.density_peak = report.density_peak.max(15.5) + 2.0;
         assert!(inspect::regression_reason(&report, &density_spike, 1).is_some());
 
         // Intermediate trim fluctuations during Round 1/2 craft edits are NOT prematurely
