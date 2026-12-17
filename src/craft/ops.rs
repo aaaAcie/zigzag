@@ -464,10 +464,21 @@ fn apply_recolor_merge(doc: &mut Document, op: &Value) -> Result<String, String>
     if n == 0 {
         return Err("未找到匹配色号的对象".into());
     }
-    Ok(format!(
-        "将 {n} 个对象由 #{:02x}{:02x}{:02x} 并色为 #{:02x}{:02x}{:02x}（减少换线）",
-        from[0], from[1], from[2], to[0], to[1], to[2]
-    ))
+    let _ = doc.sync();
+    // Immediately fuse newly adjacent same-color fragments (<= 0.60 mm gap) into
+    // clean Wilcom-style unified Tatami blocks with uniform dominant stitch angle.
+    let fused = super::route::unite_touching_same_color_fills(doc, 6.0);
+    if fused > 0 {
+        Ok(format!(
+            "将 {n} 个对象由 #{:02x}{:02x}{:02x} 并色为 #{:02x}{:02x}{:02x}，并自动熔合 {fused} 组相邻同色块（减少换线与碎针）",
+            from[0], from[1], from[2], to[0], to[1], to[2]
+        ))
+    } else {
+        Ok(format!(
+            "将 {n} 个对象由 #{:02x}{:02x}{:02x} 并色为 #{:02x}{:02x}{:02x}（减少换线）",
+            from[0], from[1], from[2], to[0], to[1], to[2]
+        ))
+    }
 }
 
 fn apply_reorder_object(
@@ -702,10 +713,13 @@ fn apply_add_border_satin(
     let frag = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w_mm:.2}mm" height="{h_mm:.2}mm" viewBox="0 0 {w_mm:.2} {h_mm:.2}">{body}</svg>"#
     );
+    // Keep exact 1:1 millimeter scale (`width_mm: None, height_mm: None`): `doc.add_svg`
+    // measures `abs_stroke_bounding_box()` (which includes `stroke-width`), so passing
+    // centerline `w_mm` would shrink the entire border inward by `stroke-width`!
     let place = Placement {
         center_mm: Some((cx, cy)),
-        width_mm: Some(w_mm),
-        height_mm: Some(h_mm),
+        width_mm: None,
+        height_mm: None,
     };
     doc.add_svg(&frag, place).map_err(|e| format!("{e:#}"))?;
     let _ = doc.sync();
@@ -867,10 +881,12 @@ fn apply_add_stroke_path(doc: &mut Document, op: &Value) -> Result<String, Strin
     let frag = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w_mm:.2}mm" height="{h_mm:.2}mm" viewBox="0 0 {w_mm:.2} {h_mm:.2}">{path_el}</svg>"#
     );
+    // Keep exact 1:1 millimeter scale (`width_mm: None, height_mm: None`) so the
+    // snapped structural path is never rescaled by `abs_stroke_bounding_box()`.
     let place = Placement {
         center_mm: Some((cx, cy)),
-        width_mm: Some(w_mm),
-        height_mm: Some(h_mm),
+        width_mm: None,
+        height_mm: None,
     };
     doc.add_svg(&frag, place).map_err(|e| format!("{e:#}"))?;
     // Tuck newly drawn structural path right BEFORE outer borders so it sews on top

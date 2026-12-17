@@ -337,10 +337,11 @@ pub fn consolidate_for_low_trims(doc: &mut Document, aggressive: bool) -> Vec<St
 }
 
 /// Unite same-color fills whose bounding boxes and vertices touch within `tol_units`
-/// (1/10 mm), without exceeding vertex/cluster safety caps.
-fn unite_touching_same_color_fills(doc: &mut Document, tol_units: f64) -> usize {
+/// (1/10 mm), inheriting the dominant (largest-area) shape's clean stitch angle and
+/// sealing sub-millimeter micro-cracks between fused fragments.
+pub(crate) fn unite_touching_same_color_fills(doc: &mut Document, tol_units: f64) -> usize {
     let mut merged_count = 0usize;
-    for _pass in 0..2 {
+    for _pass in 0..3 {
         let boxes: Vec<Bounds> = doc.shapes.iter().map(shape_bounds).collect();
         let n = doc.shapes.len();
         let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -383,9 +384,9 @@ fn unite_touching_same_color_fills(doc: &mut Document, tol_units: f64) -> usize 
                     }
                 }
             }
-            if comp.len() >= 2 && comp.len() <= 10 {
+            if comp.len() >= 2 {
                 let total_verts: usize = comp.iter().map(|&idx| shape_verts(&doc.shapes[idx])).sum();
-                if total_verts <= 3600 {
+                if total_verts <= 12000 {
                     comp.sort_unstable();
                     clusters.push(comp);
                 }
@@ -407,9 +408,45 @@ fn unite_touching_same_color_fills(doc: &mut Document, tol_units: f64) -> usize 
                 .collect();
             resolved.sort_unstable();
             resolved.dedup();
-            if resolved.len() >= 2 && doc.pathfinder(&resolved, PathOp::Unite).is_ok() {
+            if resolved.len() < 2 {
+                continue;
+            }
+            // Put the largest-area fill first so the unified Tatami block inherits
+            // the dominant region's clean stitch angle & parameters (not a tiny speck's).
+            if let Some((best_pos, _)) = resolved
+                .iter()
+                .enumerate()
+                .max_by(|&(_, &a), &(_, &b)| {
+                    shape_area_mm2(&doc.shapes[a]).total_cmp(&shape_area_mm2(&doc.shapes[b]))
+                })
+                && best_pos > 0
+            {
+                resolved.swap(0, best_pos);
+            }
+            let survivor_uid = doc.shapes[resolved[0]].uid;
+            if doc.pathfinder(&resolved, PathOp::Unite).is_ok() {
                 merged_count += 1;
                 did_any = true;
+                // Seal sub-millimeter micro-cracks between fused fragments via a gentle
+                // morphological closing (+0.32 mm -> -0.32 mm) ONLY when it strictly
+                // reduces disconnected ring count (proving a micro-gap was sealed).
+                if tol_units >= 3.0
+                    && let Some(si) = doc.shapes.iter().position(|s| s.uid == survivor_uid)
+                    && let Geometry::Fill { rings, rule } = &doc.shapes[si].geometry
+                    && rings.len() >= 2
+                {
+                    let close_u = (tol_units * 0.55).clamp(2.5, 4.0);
+                    let grown = boolean::offset(rings, *rule, close_u);
+                    if !grown.is_empty() {
+                        let closed = boolean::offset(&grown, FillRule::EvenOdd, -close_u);
+                        if !closed.is_empty() && closed.len() < rings.len() {
+                            let bp = bezier::from_rings(&closed, 0.45);
+                            if !bp.is_empty() {
+                                let _ = doc.set_paths(&[(si, bp)]);
+                            }
+                        }
+                    }
+                }
             }
         }
         if !did_any {
@@ -563,7 +600,7 @@ fn build_planar_finalists(
         }
     }
     let _ = planar.sync();
-    let _ = unite_touching_same_color_fills(&mut planar, 3.5);
+    let _ = unite_touching_same_color_fills(&mut planar, 6.0);
 
     // Build the exact post-carve occlusion DAG:
     // Axiom: Two shapes (i < j) may swap sewing order IFF their post-carve visible
@@ -1755,7 +1792,7 @@ pub fn polish_zero_trim_routes(
     let fast_base_trims = plan_design_fast(doc, extra_mm).trim_count();
     if fast_base_trims > 3 {
         let mut united_doc = doc.clone();
-        let united_count = unite_touching_same_color_fills(&mut united_doc, 3.5);
+        let united_count = unite_touching_same_color_fills(&mut united_doc, 6.0);
         // Enable DAG-safe Patch-First Underpathing while preserving soft feathering
         // (never wipes feather to 0, never merges colors or deletes speckles, and
         // strictly guarded by the post-carve occlusion DAG + visible color conservation gate).
