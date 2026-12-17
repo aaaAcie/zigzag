@@ -137,11 +137,13 @@ pub struct ObjectDossier {
     pub anchor_units: P,
     pub is_border_like: bool,
     pub has_rails: bool,
+    pub start_mm: Option<[f64; 2]>,
+    pub end_mm: Option<[f64; 2]>,
 }
 
 impl ObjectDossier {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut obj = json!({
             "idx": self.index,
             "id": self.id,
             "part": self.part,
@@ -167,7 +169,14 @@ impl ObjectDossier {
             "touches": self.touches,
             "border_like": self.is_border_like,
             "rails": self.has_rails,
-        })
+        });
+        if let (Some(st), Some(en)) = (self.start_mm, self.end_mm)
+            && let Some(m) = obj.as_object_mut()
+        {
+            m.insert("start_mm".into(), json!([round1(st[0]), round1(st[1])]));
+            m.insert("end_mm".into(), json!([round1(en[0]), round1(en[1])]));
+        }
+        obj
     }
 }
 
@@ -388,6 +397,19 @@ impl DesignReport {
                     }
                 });
 
+            let (start_mm, end_mm) = match &s.geometry {
+                Geometry::Stroke { lines, .. } => {
+                    if let Some((pts, _)) = lines.iter().max_by_key(|(l, _)| l.len())
+                        && let (Some(&a), Some(&b)) = (pts.first(), pts.last())
+                    {
+                        (Some([a.x / 10.0, a.y / 10.0]), Some([b.x / 10.0, b.y / 10.0]))
+                    } else {
+                        (None, None)
+                    }
+                }
+                Geometry::Fill { .. } => (None, None),
+            };
+
             objects.push(ObjectDossier {
                 index: i,
                 id: s.id.clone(),
@@ -424,6 +446,8 @@ impl DesignReport {
                 anchor_units,
                 is_border_like,
                 has_rails: s.params.rails.is_some(),
+                start_mm,
+                end_mm,
             });
         }
 

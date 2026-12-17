@@ -1087,6 +1087,151 @@ pub fn auto_digitize(
     cur_design = opt_design;
     cur_report = DesignReport::analyze(&doc, &cur_design);
 
+    // -----------------------------------------------------------------------
+    // Stage 5b: Post-Route Final Visual QA (Chief Digitizer inspects the ACTUAL
+    // final routed 3D embroidery + 1:1 diff overlay before delivery!)
+    // -----------------------------------------------------------------------
+    if std::env::var_os("ZIGZAG_SKIP_FINAL_QA").is_none()
+        && let Ok(qa_stitch_png) = render_stitch_diagnostic_png(&doc, &cur_design, 680, false, false)
+        && let Ok(qa_side_by_side) = compose_side_by_side_png(&ref_png, &qa_stitch_png, 560)
+        && let Ok((qa_diff_png, qa_pf)) =
+            render_pixel_diff_overlay_png(working_raw, &cur_design, 560)
+    {
+        on_progress(&ProgressEvent {
+            stage: "final_qa".into(),
+            step: total_steps,
+            total_steps,
+            title_zh: "终审视觉验收：对照最终 3D 绣稿与 1:1 叠底图复核…".into(),
+            detail_zh: format!(
+                "检验平面挖孔与零剪线走线后的最终画面（漏底布 {:.1}% · 颜色吻合 {:.1}% · {} 次剪线）",
+                qa_pf.missing_fg_pct, qa_pf.color_match_pct, cur_report.trims
+            ),
+            metrics: Some(cur_report.summary_json()),
+        });
+        let qa_start = Instant::now();
+        let qa_ctx = cur_report.prompt_context_json(&doc);
+        let qa_prompt = format!(
+            "FINAL POST-ROUTE VISUAL QA (LAST CHECK BEFORE DELIVERY):\n\
+             Image 1 = Original Target Artwork (left) vs Final Post-Route 3D Embroidery (right).\n\
+             Image 2 = 1:1 Pixel-Aligned Diff Overlay (Red = bare cloth/missing foreground, Cyan = overflow, Yellow = color mismatch) with 10 mm blue grid.\n\
+             1:1 Fidelity Metrics: {}\n\n\
+             Inspect carefully for ANY remaining visual defect introduced by routing/carving or earlier rounds:\n\
+             - Short/disconnected structural lines (check `start_mm`/`end_mm` in `objects` and use `add_stroke_path` with `replace_index` to fix cleanly in-place without duplicating!)\n\
+             - Any red bare-cloth seam gap (use `offset_objects` +0.3 mm on an adjacent fill, or tighten `spacing` / enable `underlay`)\n\
+             - Any clipped/shifted border or clashing stitch angle.\n\
+             If the final embroidery already looks clean and faithful, return `{{\"satisfied\": true, \"assessment_zh\": \"...\", \"tradeoffs_zh\": \"\", \"ops\": []}}`.\n\
+             Only emit 1–4 high-impact surgical fixes if a clear visual defect exists.\n\n\
+             === CURRENT DOCUMENT & OBJECTS ===\n{}\n\n\
+             {CRAFT_OPS_SCHEMA_DESC}",
+            serde_json::to_string(&qa_pf.to_json()).unwrap_or_default(),
+            serde_json::to_string(&qa_ctx).unwrap_or_default(),
+        );
+        let qa_images = vec![
+            VisionImage {
+                mime: "image/png",
+                bytes: &qa_side_by_side,
+            },
+            VisionImage {
+                mime: "image/png",
+                bytes: &qa_diff_png,
+            },
+        ];
+        if let Ok(qa_resp) = llm::vision_chat_json(
+            &req.ai,
+            CRAFT_PLAYBOOK,
+            &qa_prompt,
+            &qa_images,
+            2400,
+        ) {
+            let qa_ops = qa_resp
+                .get("ops")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let qa_assess = qa_resp
+                .get("assessment_zh")
+                .and_then(Value::as_str)
+                .unwrap_or("终审验收通过")
+                .to_string();
+            let qa_tradeoffs = qa_resp
+                .get("tradeoffs_zh")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            if !qa_ops.is_empty() {
+                let mut snapped_qa = qa_ops.clone();
+                for op in &mut snapped_qa {
+                    if op.get("op").and_then(Value::as_str) == Some("add_stroke_path")
+                        && let Some(arr) = op.get("points_mm").and_then(Value::as_array)
+                    {
+                        let pts: Vec<[f64; 2]> = arr
+                            .iter()
+                            .filter_map(|p| {
+                                let a = p.as_array()?;
+                                if a.len() == 2 {
+                                    Some([a[0].as_f64()?, a[1].as_f64()?])
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect();
+                        let target_rgb =
+                            op.get("color").and_then(Value::as_str).and_then(|s| {
+                                let h = s.trim().trim_start_matches('#');
+                                if h.len() == 6 {
+                                    Some([
+                                        u8::from_str_radix(&h[0..2], 16).ok()?,
+                                        u8::from_str_radix(&h[2..4], 16).ok()?,
+                                        u8::from_str_radix(&h[4..6], 16).ok()?,
+                                    ])
+                                } else {
+                                    None
+                                }
+                            });
+                        if let Some(snapped) =
+                            inspect::snap_stroke_path_to_image(working_raw, &doc, &pts, target_rgb)
+                            && let Some(obj) = op.as_object_mut()
+                        {
+                            obj.insert(
+                                "points_mm".into(),
+                                Value::Array(
+                                    snapped.into_iter().map(|[x, y]| json!([x, y])).collect(),
+                                ),
+                            );
+                            obj.insert("smooth".into(), Value::Bool(false));
+                        }
+                    }
+                }
+                let mut trial_doc = doc.clone();
+                let qa_summary = ops::apply_ops(&mut trial_doc, &snapped_qa);
+                if qa_summary.applied > 0 {
+                    let extra_mm = if target_single_digit { 18.0 } else { 12.0 };
+                    let trial_design = route::plan_design_optimized(&trial_doc, extra_mm);
+                    let trial_report = DesignReport::analyze(&trial_doc, &trial_design);
+                    let rb = inspect::regression_reason(&cur_report, &trial_report, max_rounds + 1);
+                    if rb.is_none() {
+                        doc = trial_doc;
+                        cur_design = trial_design;
+                        cur_report = trial_report;
+                        rounds.push(RoundRecord {
+                            round: max_rounds + 1,
+                            focus_zh: "终审视觉验收与局部修补".into(),
+                            assessment_zh: qa_assess,
+                            tradeoffs_zh: qa_tradeoffs,
+                            applied_ops: qa_summary.applied,
+                            skipped_ops: qa_summary.skipped,
+                            op_logs: qa_summary.logs,
+                            accepted: true,
+                            rollback_reason: None,
+                            metrics_after: cur_report.summary_json(),
+                            elapsed_ms: qa_start.elapsed().as_millis() as u64,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     let final_svg = doc.to_svg().context("序列化最终刺绣 SVG 失败")?;
     let mut final_metrics = cur_report.summary_json();
     if let Ok((diff_png, pf)) = render_pixel_diff_overlay_png(working_raw, &cur_design, 560) {

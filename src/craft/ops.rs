@@ -74,7 +74,7 @@ pub fn apply_ops(doc: &mut Document, ops: &[Value]) -> ApplySummary {
             "reorder_object" => apply_reorder_object(doc, op_val, &resolve_idx),
             "group_colors" => apply_group_colors(doc),
             "add_border_satin" => apply_add_border_satin(doc, op_val, &resolve_idx),
-            "add_stroke_path" => apply_add_stroke_path(doc, op_val),
+            "add_stroke_path" => apply_add_stroke_path(doc, op_val, &resolve_idx),
             "remove_outer_borders" => apply_remove_outer_borders(doc),
             "simplify_paths" => apply_simplify_paths(doc, op_val, &resolve_list),
             "transform_objects" => apply_transform_objects(doc, op_val, &resolve_list),
@@ -740,7 +740,11 @@ fn apply_add_border_satin(
 /// triple/bean stitch) from document millimeter control points `points_mm: [[x, y], ...]`.
 /// Enables the AI to author raised midribs, stems, whiskers, creases, or structural accents
 /// that pure color segmentation cannot separate from same-color fills.
-fn apply_add_stroke_path(doc: &mut Document, op: &Value) -> Result<String, String> {
+fn apply_add_stroke_path(
+    doc: &mut Document,
+    op: &Value,
+    resolve_idx: &impl Fn(&Document, usize) -> Option<usize>,
+) -> Result<String, String> {
     let raw_pts = op
         .get("points_mm")
         .and_then(Value::as_array)
@@ -888,13 +892,28 @@ fn apply_add_stroke_path(doc: &mut Document, op: &Value) -> Result<String, Strin
         width_mm: None,
         height_mm: None,
     };
+    let replace_slot = op
+        .get("replace_index")
+        .and_then(Value::as_u64)
+        .and_then(|orig| resolve_idx(doc, orig as usize));
+    if let Some(slot) = replace_slot
+        && slot < doc.shapes.len()
+    {
+        let _ = doc.delete_many(&[slot]);
+        let _ = doc.sync();
+    }
+
     doc.add_svg(&frag, place).map_err(|e| format!("{e:#}"))?;
-    // Tuck newly drawn structural path right BEFORE outer borders so it sews on top
-    // of fills while ending cleanly beneath any outer framing border.
-    if let Some(first_border) = doc
+    if let Some(slot) = replace_slot {
+        let target_pos = slot.min(doc.shapes.len().saturating_sub(1));
+        if target_pos + 1 < doc.shapes.len() {
+            let added = doc.shapes.pop().unwrap();
+            doc.shapes.insert(target_pos, added);
+        }
+    } else if let Some(first_border) = doc
         .shapes
         .iter()
-        .position(|s| s.id.starts_with("edge_") || s.id.contains("_border"))
+        .position(|s| s.id.starts_with("edge_") || s.id.contains("border"))
         && first_border + 1 < doc.shapes.len()
     {
         let added = doc.shapes.pop().unwrap();
