@@ -520,13 +520,16 @@ fn build_planar_finalists(
         }
         if let Geometry::Fill { rings, rule } = &planar.shapes[i].geometry {
             // Only carve lower fills under patches >= ~0.70 mm wide (so thin fill veins
-            // stay uncarved on top). Cut the hole at the exact visible boundary (0.0 mm
-            // inset): both adjacent fills already carry ~0.20 mm pull compensation, giving
-            // a symmetric ~0.40 mm seam lock in EITHER sewing order (zero bare-cloth cracks)
-            // without letting a later-sewn base_fill swallow small patches' visible area!
+            // stay uncarved on top). Inset the carved hole by 0.25 mm isotropically:
+            // pull compensation only expands ALONG the stitch angle (0.0 mm perpendicular),
+            // so a 0.25 mm isotropic overlap guarantees zero bare-cloth cracks at 3-way
+            // corners and edges parallel to stitch rows, without swallowing small spots.
             let core_check = boolean::offset(rings, *rule, -3.5);
             if !core_check.is_empty() {
-                inset_above[i] = Some(rings.clone());
+                let shrunk = boolean::offset(rings, *rule, -2.5);
+                if !shrunk.is_empty() {
+                    inset_above[i] = Some(shrunk);
+                }
             }
         }
     }

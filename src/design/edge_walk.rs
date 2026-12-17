@@ -268,6 +268,11 @@ impl EdgeRails {
             let max_bridges = if ra == 0 { 2 } else { 1 };
             let mut accepted: Vec<(usize, usize)> = Vec::new();
             for &(d2, u, v) in &cands {
+                // Avoid long visible diagonal bridges (> 7.0 mm) across already-sewn
+                // Tatami face rows; only bridge tight necks <= 7.0 mm between rings.
+                if d2 > 70.0 * 70.0 {
+                    break;
+                }
                 if accepted.len() >= max_bridges {
                     break;
                 }
@@ -313,7 +318,7 @@ impl EdgeRails {
                 if self.contains_segment(from, pu) {
                     start_edges.push((u, df));
                 }
-            } else if df <= limit * 0.5 {
+            } else if df <= 25.0 {
                 far_start.push((df, u));
             }
             let dt = pu.dist(to);
@@ -321,7 +326,7 @@ impl EdgeRails {
                 if self.contains_segment(pu, to) {
                     goal_edges.push((u, dt));
                 }
-            } else if dt <= limit * 0.5 {
+            } else if dt <= 25.0 {
                 far_goal.push((dt, u));
             }
         }
