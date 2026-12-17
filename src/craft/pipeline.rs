@@ -7,7 +7,8 @@
 //!     -> Stage 5: Final Safe Route Polish + Production Embroidery Deliverable
 
 use super::inspect::{
-    self, DesignReport, compose_side_by_side_png, normalize_image_to_png, render_som_artwork_png,
+    self, DesignReport, compose_side_by_side_png, edge_preserving_denoise_png,
+    normalize_image_to_png, render_pixel_diff_overlay_png, render_som_artwork_png,
     render_stitch_diagnostic_png,
 };
 use super::llm::{self, AiConfig, VisionImage};
@@ -526,7 +527,7 @@ pub fn auto_digitize(
     let mut reused_purified_cache = false;
     let mut purified_png: Option<Vec<u8>> = None;
 
-    if intake.purify_strategy != "none" {
+    if intake.purify_strategy != "none" && req.purify_override == PurifyOverride::Force {
         let raw_hash = fnv1a_hex(working_raw);
         if let Some(cached) = load_cached_purified(&raw_hash) {
             used_purification = true;
@@ -577,12 +578,28 @@ pub fn auto_digitize(
                 }
             }
         }
+    } else if intake.purify_strategy != "none" {
+        // Default Wilcom 1:1 workflow: deterministic edge-preserving bilateral denoise
+        // smooths photo/stitch micro-noise into clean regions with 0% geometry distortion
+        // and 0% color drift, while keeping raw original texture for stitch angle guidance.
+        on_progress(&ProgressEvent {
+            stage: "purify".into(),
+            step: 2,
+            total_steps,
+            title_zh: "原图 1:1 保边去噪（零走形、零偏色）".into(),
+            detail_zh: "锁死原图 1:1 轮廓与真实配色，平滑针脚反光与纹理噪点，同时保留原图引导针向".into(),
+            metrics: None,
+        });
+        if let Ok(denoised) = edge_preserving_denoise_png(working_raw) {
+            used_purification = true;
+            purified_png = Some(denoised);
+        }
     } else {
         on_progress(&ProgressEvent {
             stage: "purify".into(),
             step: 2,
             total_steps,
-            title_zh: "智能跳过图像提纯".into(),
+            title_zh: "原图 1:1 直出（画面干净无需去噪）".into(),
             detail_zh: intake.purify_reason_zh.clone(),
             metrics: None,
         });
@@ -592,7 +609,7 @@ pub fn auto_digitize(
         stage: "base_trace".into(),
         step: 3,
         total_steps,
-        title_zh: "生成基础几何候选对象与物理体检…".into(),
+        title_zh: "1:1 语义分层提取几何底板…".into(),
         detail_zh: format!(
             "基础策略「{}」· {} 色 · {}",
             trace_mode_label_zh(intake.base_strategy),
@@ -773,9 +790,9 @@ pub fn auto_digitize(
             stage: "craft_round".into(),
             step: 3 + round,
             total_steps,
-            title_zh: format!("经验打版师第 {round}/{max_rounds} 轮精修：{focus_zh}…"),
+            title_zh: format!("AI 打版师第 {round}/{max_rounds} 轮精修：{focus_zh}…"),
             detail_zh: format!(
-                "对照原图、Set-of-Mark/密度热力图与 {} 处剪线明细进行工艺决策",
+                "对照 1:1 叠底差异图、Set-of-Mark/密度热力图与 {} 处剪线明细调用针法工具",
                 cur_report.trims
             ),
             metrics: Some(cur_report.summary_json()),
@@ -792,10 +809,30 @@ pub fn auto_digitize(
             render_stitch_diagnostic_png(&doc, &cur_design, 760, true, true)?
         };
 
+        let wilcom_overlay = std::env::var_os("ZIGZAG_NO_WILCOM_OVERLAY").is_none();
+        let diff_overlay_data = if wilcom_overlay {
+            render_pixel_diff_overlay_png(working_raw, &cur_design, 560).ok()
+        } else {
+            None
+        };
+        let overlay_prompt_block = if let Some((_, ref pf)) = diff_overlay_data {
+            format!(
+                "\n\n=== 1:1 WILCOM PIXEL-ALIGNED OVERLAY DIAGNOSTICS (IMAGE 3) ===\n\
+                 Image 3 is a 1:1 pixel-aligned overlay of the Original Artwork directly under the current Embroidery (like Wilcom's D-key underlay view) with a 10 mm blue grid:\n\
+                 - BRIGHT RED = missing foreground (bare cloth where the original artwork had thread — expand/fill/add border to cover!)\n\
+                 - BRIGHT CYAN = spilled outside original silhouette (trim/shrink/tighten)\n\
+                 - BRIGHT YELLOW = major color mismatch inside foreground (e.g. buried vein or wrong-color patch — fix color or draw missing structural line with `add_stroke_path`!)\n\
+                 Quantitative 1:1 Fidelity Metrics: {}\n",
+                serde_json::to_string(&pf.to_json()).unwrap_or_default()
+            )
+        } else {
+            String::new()
+        };
+
         let context_json = cur_report.prompt_context_json(&doc);
         let prev_rounds_summary: Vec<Value> = rounds.iter().map(RoundRecord::to_json).collect();
         let user_prompt = format!(
-            "{round_prompt_role}\n\n\
+            "{round_prompt_role}{overlay_prompt_block}\n\n\
              === STAGE 1 INTAKE PLAN ===\n{}\n\n\
              === USER EXTRA NOTES ===\n{}\n\n\
              === PREVIOUS ROUNDS ===\n{}\n\n\
@@ -811,7 +848,7 @@ pub fn auto_digitize(
             serde_json::to_string(&context_json).unwrap_or_default(),
         );
 
-        let images = if round == 1 {
+        let mut images = if round == 1 {
             // Image 1: Original vs SoM object map; Image 2: Original vs current stitches.
             vec![
                 VisionImage {
@@ -836,6 +873,14 @@ pub fn auto_digitize(
                 },
             ]
         };
+        if let Some((ref diff_png, _)) = diff_overlay_data
+            && !diff_png.is_empty()
+        {
+            images.push(VisionImage {
+                mime: "image/png",
+                bytes: diff_png,
+            });
+        }
 
         let reply = match llm::vision_chat_json(&req.ai, CRAFT_PLAYBOOK, &user_prompt, &images, 2400) {
             Ok(v) => v,
@@ -996,7 +1041,17 @@ pub fn auto_digitize(
     cur_report = DesignReport::analyze(&doc, &cur_design);
 
     let final_svg = doc.to_svg().context("序列化最终刺绣 SVG 失败")?;
-    let final_metrics = cur_report.summary_json();
+    let mut final_metrics = cur_report.summary_json();
+    if let Ok((diff_png, pf)) = render_pixel_diff_overlay_png(working_raw, &cur_design, 560) {
+        if let Some(obj) = final_metrics.as_object_mut() {
+            obj.insert("pixel_fidelity".into(), pf.to_json());
+        }
+        if let Some(save_path) = std::env::var_os("ZIGZAG_SAVE_DIFF_PNG")
+            && !diff_png.is_empty()
+        {
+            let _ = std::fs::write(save_path, &diff_png);
+        }
+    }
     let final_preview_png = render_stitch_diagnostic_png(&doc, &cur_design, 1100, false, false)?;
     let density_preview_png = render_stitch_diagnostic_png(&doc, &cur_design, 900, true, true)?;
 

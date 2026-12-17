@@ -822,8 +822,11 @@ export class SimpleStudio {
     }
     overlay.hidden = false;
     const latest = s.events[s.events.length - 1];
+    const stepBadge = s.phase === "working" && latest?.step && latest?.total_steps
+      ? `（第 ${latest.step}/${latest.total_steps} 步）`
+      : "";
     const title = s.phase === "working"
-      ? (latest?.title_zh || "正在智能打版…")
+      ? `${latest?.title_zh || "正在智能打版…"}${stepBadge}`
       : "AI 打版师正在按你的要求微调针法与走线…";
     const detail = s.phase === "working"
       ? (latest?.detail_zh || "")
