@@ -2241,6 +2241,8 @@ fn is_thin_outline_fill(s: &Shape, aggressive: bool) -> bool {
         || s.params.kind.unwrap_or(Kind::Fill) != Kind::Fill
         || s.id.starts_with("edge_")
         || s.id.contains("border")
+        || s.params.feather.unwrap_or(0.0) > 0.05
+        || luma_rgb(effective_color(s)) > 95.0
     {
         return false;
     }

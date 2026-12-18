@@ -1209,7 +1209,11 @@ pub fn auto_digitize(
                     let trial_design = route::plan_design_optimized(&trial_doc, extra_mm);
                     let trial_report = DesignReport::analyze(&trial_doc, &trial_design);
                     let rb = inspect::regression_reason(&cur_report, &trial_report, max_rounds + 1);
-                    if rb.is_none() {
+                    let trims_ok = trial_report.trims <= cur_report.trims + 4
+                        || render_pixel_diff_overlay_png(working_raw, &trial_design, 400)
+                            .map(|(_, tpf)| tpf.missing_fg_pct + 0.3 < qa_pf.missing_fg_pct)
+                            .unwrap_or(false);
+                    if rb.is_none() && trims_ok {
                         doc = trial_doc;
                         cur_design = trial_design;
                         cur_report = trial_report;
