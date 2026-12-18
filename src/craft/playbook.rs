@@ -99,7 +99,7 @@ Your authority is FINAL: Rust's initial vectorization only produces a DRAFT GEOM
      e) **Re-sequence to hide travel**: Reorder objects (`reorder_object`) so an occluding later-sewn object covers the travel path between two earlier same-color pieces.
      f) **Semantic trim budgeting**:
         - NEVER drag visible travel thread across high-contrast focal regions (e.g., between two eye catchlights, across clean white cloth, or between separate letters). Keep those trims!
-        - For same-color dark foliage / mottled shading clusters where a short hidden hop blends invisibly, use `set_document.blend_mm` (typically 3.0–6.0 mm, ONLY when `exposed_travel` stays low) or explicit `via` (`route_mm`) routed along same-color edges / under future shapes.
+        - NEVER set `blend_mm > 1.5` (long surface blends slash visibly across diagonal Tatami rows and short-circuit buried underpathing!). Rely on true buried underpathing (patch-first order + `region_tour` + `fill_from_far_end`) instead.
         - Avoid setting `connect_mm > 0` or `over_sewn: true` unless gaps are tiny (<= 1.5 mm) and visually harmless, because visible jump lines ruin stitch appearance.
 "#;
 

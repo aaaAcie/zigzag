@@ -427,18 +427,30 @@ pub(crate) fn unite_touching_same_color_fills(doc: &mut Document, tol_units: f64
             if doc.pathfinder(&resolved, PathOp::Unite).is_ok() {
                 merged_count += 1;
                 did_any = true;
-                // Seal sub-millimeter micro-cracks between fused fragments via a gentle
-                // morphological closing (+0.32 mm -> -0.32 mm) ONLY when it strictly
-                // reduces disconnected ring count (proving a micro-gap was sealed).
+                // Physical-resolution morphological closing & pinhole sealing:
+                // A 40wt thread is 0.40 mm wide, so crevices <= 1.1 mm wide or interior
+                // pinholes < 2.0 mm² cannot resolve cleanly in Tatami—seal them into one
+                // smooth unified region while preserving real > 1.5 mm clefts & spots!
                 if tol_units >= 3.0
                     && let Some(si) = doc.shapes.iter().position(|s| s.uid == survivor_uid)
                     && let Geometry::Fill { rings, rule } = &doc.shapes[si].geometry
-                    && rings.len() >= 2
                 {
-                    let close_u = (tol_units * 0.55).clamp(2.5, 4.0);
+                    let close_u = 5.5; // 0.55 mm radius -> seals crevices <= 1.1 mm wide
                     let grown = boolean::offset(rings, *rule, close_u);
                     if !grown.is_empty() {
-                        let closed = boolean::offset(&grown, FillRule::EvenOdd, -close_u);
+                        let mut closed = boolean::offset(&grown, FillRule::EvenOdd, -close_u);
+                        // Also drop tiny sub-resolvable interior pinholes (< 2.0 mm² = 200 u²),
+                        // keeping all outer rings (positive/largest) and real holes >= 2.0 mm².
+                        if closed.len() >= 2 {
+                            let max_area = closed
+                                .iter()
+                                .map(|r| boolean::ring_area(r))
+                                .fold(0.0f64, f64::max);
+                            closed.retain(|r| {
+                                let a = boolean::ring_area(r);
+                                a >= 200.0 || a >= max_area * 0.5
+                            });
+                        }
                         if !closed.is_empty() && closed.len() < rings.len() {
                             let bp = bezier::from_rings(&closed, 0.45);
                             if !bp.is_empty() {
@@ -1782,6 +1794,14 @@ pub fn polish_zero_trim_routes(
         doc: Document,
         label: String,
     }
+    // Ensure large surface `blend_mm` (3-7 mm) NEVER short-circuits true buried
+    // underpathing (`fill_from_far_end` / `underpath_first`): cap pre-route blend to 0.0
+    // so the router walks a buried running stitch first and sews Tatami back over it!
+    if doc.settings.blend_mm > 1.5 {
+        doc.settings.blend_mm = 0.0;
+        let _ = doc.sync();
+    }
+
     let mut bracket: Vec<BracketEntry> = vec![BracketEntry {
         doc: doc.clone(),
         label: String::new(),
@@ -1965,11 +1985,10 @@ pub fn polish_zero_trim_routes(
         };
 
         let orig_blend = doc.settings.blend_mm;
-        let cands: &[f64] = if target_single_digit {
-            &[4.0, 7.0]
-        } else {
-            &[3.5, 6.0]
-        };
+        // First-principles cap: NEVER run 4–7 mm surface running stitches across
+        // diagonal Tatami rows! Only allow <= 1.5 mm micro-blends (indistinguishable
+        // from a single Tatami stitch); all longer travel must use buried underpathing.
+        let cands: &[f64] = &[1.5];
         let mut winning_blend: Option<(f64, Design)> = None;
         for &cand_b in cands {
             if (cand_b - orig_blend).abs() < 0.2 {

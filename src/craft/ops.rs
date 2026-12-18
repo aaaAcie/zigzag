@@ -1577,11 +1577,9 @@ pub fn apply_optimize_routes(doc: &mut Document) -> Result<String, String> {
     let mut best_trims = base_trims;
     let mut cache = PlanCache::default();
     let mut trial = doc.clone();
-    let candidates: &[f64] = if doc.shapes.len() > 60 {
-        &[3.5, 6.0]
-    } else {
-        &[0.0, 3.0, 5.0, 7.0]
-    };
+    // Cap surface blend_mm strictly at <= 1.5 mm so surface travel never slashes
+    // across Tatami faces or short-circuits true buried underpathing (`fill_from_far_end`).
+    let candidates: &[f64] = &[0.0, 1.5];
     for &cand in candidates {
         if (cand - orig_blend).abs() < 0.1 {
             continue;
