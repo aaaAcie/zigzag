@@ -428,19 +428,19 @@ pub(crate) fn unite_touching_same_color_fills(doc: &mut Document, tol_units: f64
                 merged_count += 1;
                 did_any = true;
                 // Physical-resolution morphological closing & pinhole sealing:
-                // A 40wt thread is 0.40 mm wide, so crevices <= 1.1 mm wide or interior
-                // pinholes < 2.0 mm² cannot resolve cleanly in Tatami—seal them into one
-                // smooth unified region while preserving real > 1.5 mm clefts & spots!
+                // A 75D/2 (60wt) thread is ~0.30 mm wide, so crevices <= 0.90 mm wide or
+                // interior pinholes < 1.6 mm² cannot resolve cleanly in Tatami—seal them
+                // into one smooth unified region while preserving real > 1.2 mm clefts & spots!
                 if tol_units >= 3.0
                     && let Some(si) = doc.shapes.iter().position(|s| s.uid == survivor_uid)
                     && let Geometry::Fill { rings, rule } = &doc.shapes[si].geometry
                 {
-                    let close_u = 5.5; // 0.55 mm radius -> seals crevices <= 1.1 mm wide
+                    let close_u = 4.5; // 0.45 mm radius -> seals crevices <= 0.90 mm wide (3x 75D width)
                     let grown = boolean::offset(rings, *rule, close_u);
                     if !grown.is_empty() {
                         let mut closed = boolean::offset(&grown, FillRule::EvenOdd, -close_u);
-                        // Also drop tiny sub-resolvable interior pinholes (< 2.0 mm² = 200 u²),
-                        // keeping all outer rings (positive/largest) and real holes >= 2.0 mm².
+                        // Also drop tiny sub-resolvable interior pinholes (< 1.6 mm² = 160 u²),
+                        // keeping all outer rings (positive/largest) and real holes >= 1.6 mm².
                         if closed.len() >= 2 {
                             let max_area = closed
                                 .iter()
@@ -448,7 +448,7 @@ pub(crate) fn unite_touching_same_color_fills(doc: &mut Document, tol_units: f64
                                 .fold(0.0f64, f64::max);
                             closed.retain(|r| {
                                 let a = boolean::ring_area(r);
-                                a >= 200.0 || a >= max_area * 0.5
+                                a >= 160.0 || a >= max_area * 0.5
                             });
                         }
                         if !closed.is_empty() && closed.len() < rings.len() {
@@ -593,11 +593,11 @@ fn build_planar_finalists(
     if !dead_indices.is_empty() {
         let _ = planar.delete_many(&dead_indices);
     }
-    // First-principles bare-cloth coverage invariant: once lower fills have been
-    // carved away beneath upper fills, those upper fills now sit DIRECTLY on bare
-    // cloth! A 40wt thread is ~0.40 mm wide, so any fill on bare cloth with
-    // spacing > 0.40 mm or no underlay will expose bare-cloth slivers between rows.
-    // Tighten spacing to <= 0.40 mm and enable underlay on broad carved fills.
+    // First-principles bare-cloth coverage invariant (75D/2 · 60wt + #11 needle):
+    // once lower fills have been carved away beneath upper fills, those upper fills now
+    // sit DIRECTLY on bare cloth! A 75D/2 thread is ~0.30 mm wide, so any fill on bare
+    // cloth with spacing > 0.32 mm or no underlay will expose bare-cloth slivers.
+    // Tighten spacing to <= 0.32 mm and enable underlay on broad carved fills.
     if !path_edits.is_empty() || !dead_indices.is_empty() {
         for s in &mut planar.shapes {
             if matches!(s.geometry, Geometry::Fill { .. })
@@ -605,8 +605,8 @@ fn build_planar_finalists(
                 && !s.id.starts_with("edge_")
                 && !s.id.contains("border")
             {
-                if s.params.spacing.is_some_and(|sp| sp > 0.40) {
-                    s.params.spacing = Some(0.40);
+                if s.params.spacing.is_some_and(|sp| sp > 0.32) {
+                    s.params.spacing = Some(0.32);
                 }
                 if shape_area_mm2(s) >= 4.0 && s.params.underlay == Some(false) {
                     s.params.underlay = Some(true);
@@ -615,7 +615,7 @@ fn build_planar_finalists(
         }
     }
     let _ = planar.sync();
-    let _ = unite_touching_same_color_fills(&mut planar, 11.0);
+    let _ = unite_touching_same_color_fills(&mut planar, 9.0);
 
     // Build the exact post-carve occlusion DAG:
     // Axiom: Two shapes (i < j) may swap sewing order IFF their post-carve visible
@@ -932,9 +932,9 @@ pub fn visible_color_pixels(design: &Design, grid_size: usize) -> BTreeMap<[u8; 
     let span = b.width().max(b.height()).max(1.0);
     let scale = (grid_size as f64 - 2.0) / span;
     let mm_per_px = (span / 10.0) / (grid_size as f64 - 2.0);
-    // Physical 40wt thread radius (~0.20 mm) in raster pixels (rounded to nearest
-    // pixel so a 0.40 mm stitch isn't inflated to a 1.9 mm 3x3 block on 100 mm designs).
-    let rad = ((0.20 / mm_per_px).round() as isize).clamp(0, 2);
+    // Physical 75D/2 (60wt) thread radius (~0.16 mm) in raster pixels (rounded to nearest
+    // pixel so a 0.30 mm stitch isn't inflated to a wide 3x3 block on 100 mm designs).
+    let rad = ((0.16 / mm_per_px).round() as isize).clamp(0, 2);
     let w = grid_size;
     let h = grid_size;
     let mut canvas: Vec<Option<[u8; 3]>> = vec![None; w * h];
@@ -1814,7 +1814,7 @@ pub fn polish_zero_trim_routes(
     let fast_base_trims = plan_design_fast(doc, extra_mm).trim_count();
     if fast_base_trims > 3 {
         let mut united_doc = doc.clone();
-        let united_count = unite_touching_same_color_fills(&mut united_doc, 11.0);
+        let united_count = unite_touching_same_color_fills(&mut united_doc, 9.0);
         // Enable DAG-safe Patch-First Underpathing while preserving soft feathering
         // (never wipes feather to 0, never merges colors or deletes speckles, and
         // strictly guarded by the post-carve occlusion DAG + visible color conservation gate).

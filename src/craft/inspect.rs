@@ -874,7 +874,7 @@ pub fn render_stitch_diagnostic_png(
         hoop_mm: None,
         background: doc.settings.cloth,
         show_jumps: overlay_cuts,
-        thread_mm: 0.36,
+        thread_mm: 0.30,
         marks: Vec::new(),
         region: None,
         art: None,
@@ -1003,8 +1003,8 @@ pub fn render_trueview_3d_png(
         }
     }
 
-    // Standard 40wt rayon spreads gently to ~0.46 mm apparent width when tensioned.
-    let thread_w = (4.6 * scale as f32).clamp(2.0, 20.0);
+    // 75D/2 (60wt) rayon/poly thread spreads gently to ~0.35 mm apparent width when tensioned.
+    let thread_w = (3.5 * scale as f32).clamp(1.8, 18.0);
     let half_w = thread_w * 0.5;
     let to_px = |p: P| -> (f32, f32) {
         (((p.x - x0) * scale) as f32, ((p.y - y0) * scale) as f32)
@@ -1807,7 +1807,8 @@ pub fn render_pixel_diff_overlay_png(
     // 3. Rasterize stitched design directly onto (cw, ch) at 1:1 physical thread width.
     let mut stitch_col: Vec<Option<[u8; 3]>> = vec![None; (cw * ch) as usize];
     let mm_per_px = (dw / 10.0) / (inner_w as f64);
-    let rad = ((0.22 / mm_per_px).round() as isize).clamp(0, 3);
+    // Physical 75D/2 (60wt) thread radius (~0.16 mm) so 1:1 diff accurately catches bare cloth.
+    let rad = ((0.16 / mm_per_px).round() as isize).clamp(0, 3);
     for blk in &design.blocks {
         let col = blk.color;
         for run in &blk.runs {

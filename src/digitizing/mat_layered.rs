@@ -48,19 +48,20 @@ pub struct MatLayeredConfig {
 impl Default for MatLayeredConfig {
     fn default() -> Self {
         Self {
-            base_spacing: 0.38,
+            // Calibrated for 75D/2 (60wt, ~0.30 mm width) thread + #11 (75/11) needle:
+            base_spacing: 0.32,
             base_len: 4.0,
             base_pull: 0.20,
             base_underlay: true,
-            upper_spacing: 0.44,
-            upper_light_spacing: 0.45,
+            upper_spacing: 0.36,
+            upper_light_spacing: 0.36,
             upper_len: 4.2,
             upper_pull: 0.22,
             upper_underlay: false,
             upper_feather: 1.1,
-            satin_spacing: 0.44,
+            satin_spacing: 0.30,
             border_width_mm: 1.45,
-            border_spacing: 0.40,
+            border_spacing: 0.30,
         }
     }
 }

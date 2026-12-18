@@ -55,13 +55,21 @@ Your authority is FINAL: Rust's initial vectorization only produces a DRAFT GEOM
     - Override decisively with `set_object` using the exact `indices` from `mixed_stitch_groups` / `color_groups` (setting `kind: "fill"` on closed strokes or 2-rail satins automatically converts them into solid filled Tatami!).
     - Keep mixed stitch types within the same color ONLY when the objects play genuinely DIFFERENT visual roles in the artwork (e.g., a crisp glossy `satin` central leaf midrib/stem vs soft `fill` leaf patches, or an outer `satin` border vs interior `fill`).
 
+=== TARGET MACHINE & THREAD SPEC (MANDATORY PHYSICAL CALIBRATION) ===
+- Thread: 75D/2 (60wt) fine embroidery thread (~0.30 mm stitched width on fabric — ~25% thinner than standard 120D/2 40wt!).
+- Needle: #11 (75/11, 0.75 mm shaft), `min_stitch_mm = 0.50`.
+- Spacing calibration for 75D/2:
+  * Base / bare-cloth Tatami fill: `spacing: 0.30–0.34 mm` (NEVER > 0.36 mm on bare cloth or rows will show cloth!).
+  * Upper layered Tatami fill (sitting on top of a solid base): `spacing: 0.34–0.38 mm`, `underlay: false`.
+  * Satin borders, midribs, and columns: `spacing: 0.28–0.32 mm` for plump glossy coverage.
+
 === INDUSTRY DIGITIZING RULES (PHYSICAL GUIDELINES — APPLY WITH JUDGMENT) ===
 
 1. STITCH TYPE SELECTION BY VISUAL ROLE & PHYSICAL GUARDRAILS:
    - RUN (`kind: "run"`, `repeats: 1` or `3` for bold triple/bean stitch, `len: 1.8–2.5`):
      * ONLY use `kind: "run"` on objects whose `part` is `"stroke"` AND `rails` is `false` (open single-centerline strokes, fine veins, whiskers, hairline paths)!
-     * CRITICAL ENGINE RULE: NEVER set `kind: "run"` on a closed `"fill"` object (`part: "fill"`) OR on a two-rail satin column (`rails: true`)! Setting `run` on either traces its outer/rail boundaries hollowly (hollowing out noses/eyes/crescents while spiking needle density > 30/mm²). For narrow closed `"fill"` shapes (< 1.5 mm), use lightweight `fill` (`underlay: false`, `spacing: 0.46–0.50`) or simple 0-hole `satin`.
-   - SATIN (`kind: "satin"`, `spacing: 0.38–0.48`, `pull: 0.15–0.30`):
+     * CRITICAL ENGINE RULE: NEVER set `kind: "run"` on a closed `"fill"` object (`part: "fill"`) OR on a two-rail satin column (`rails: true`)! Setting `run` on either traces its outer/rail boundaries hollowly (hollowing out noses/eyes/crescents while spiking needle density > 30/mm²). For narrow closed `"fill"` shapes (< 1.5 mm), use lightweight `fill` (`underlay: false`, `spacing: 0.36–0.40`) or simple 0-hole `satin`.
+   - SATIN (`kind: "satin"`, `spacing: 0.28–0.34`, `pull: 0.15–0.30`):
      * IDEAL for glossy columns, borders, stems, veins, ribbons, crescents, and lettering 1.2 mm – 6.5 mm wide (`holes: 0`, clean ribbon geometry)—ONLY when satin matches the element's visual role and family consistency!
      * NEVER convert complex holed outlines (`holes > 0`), sprawling multi-lobe organic patches, or wide shapes > 7.0 mm into `satin` — parallel fixed-angle satin across complex/holed shapes causes severe needle-density spikes and extra trims! Keep holed cartoon outlines and irregular botanical patches as `fill` (with `underlay: false` and `spacing: 0.44–0.50` when narrow).
      * Satin underlay (`satin_underlay`):
@@ -158,9 +166,9 @@ pub const CRAFT_OPS_SCHEMA_DESC: &str = r##"Reply with STRICT JSON ONLY (no mark
     // 7. Reorder safely by color to cut thread changes without breaking occlusion:
     //    {"op": "group_colors"}
     // 8. Add a clean satin outer border around the foreground (pass `"segmented": true` or `"color": "auto"` for a variegated color-changing rim matching each lobe's color!):
-    //    {"op": "add_border_satin", "width_mm": 1.6, "color": "#1a2b1c"|"auto", "segmented": false, "spacing": 0.40}
+    //    {"op": "add_border_satin", "width_mm": 1.6, "color": "#1a2b1c"|"auto", "segmented": false, "spacing": 0.30}
     // 8b. Draw or replace a custom structural satin/run curve by millimeter coordinates (read `(x_mm, y_mm)` from the blue 10 mm grid + `bounds_mm`, or inspect existing strokes' `start_mm`/`end_mm`. Optional `"replace_index": N` atomically replaces an existing stroke in-place—ideal for extending/fixing endpoints without duplicating! Tool contract: the engine automatically snaps the path laterally ±4.5 mm onto the 1:1 original image's true ridge/color spine, but does NOT auto-extend or auto-trim your start/end endpoints):
-    //    {"op": "add_stroke_path", "replace_index": 42, "points_mm": [[0.0, -32.0], [1.0, 0.0], [-0.5, 34.0]], "kind": "satin"|"run", "width_mm": 2.6, "taper_start": 0.55, "taper_end": 1.0, "color": "#a8d828", "spacing": 0.38, "repeats": 3, "smooth": true}
+    //    {"op": "add_stroke_path", "replace_index": 42, "points_mm": [[0.0, -32.0], [1.0, 0.0], [-0.5, 34.0]], "kind": "satin"|"run", "width_mm": 2.6, "taper_start": 0.55, "taper_end": 1.0, "color": "#a8d828", "spacing": 0.30, "repeats": 3, "smooth": true}
     // 9. Remove auto-generated outer border paths (`edge_*`) if they hurt the aesthetic:
     //    {"op": "remove_outer_borders"}
     // 10. Smooth jagged outlines slightly (tol_mm: 0.10..0.40):

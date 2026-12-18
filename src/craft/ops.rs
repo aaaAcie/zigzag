@@ -465,9 +465,9 @@ fn apply_recolor_merge(doc: &mut Document, op: &Value) -> Result<String, String>
         return Err("未找到匹配色号的对象".into());
     }
     let _ = doc.sync();
-    // Immediately fuse newly adjacent same-color fragments (<= 1.1 mm gap, matching
-    // the physical 3-row Tatami resolution limit) into clean unified Tatami blocks.
-    let fused = super::route::unite_touching_same_color_fills(doc, 11.0);
+    // Immediately fuse newly adjacent same-color fragments (<= 0.90 mm gap, matching
+    // the physical 3-row 75D/2 Tatami resolution limit) into clean unified Tatami blocks.
+    let fused = super::route::unite_touching_same_color_fills(doc, 9.0);
     if fused > 0 {
         Ok(format!(
             "将 {n} 个对象由 #{:02x}{:02x}{:02x} 并色为 #{:02x}{:02x}{:02x}，并自动熔合 {fused} 组相邻同色块（减少换线与碎针）",
@@ -535,12 +535,13 @@ fn apply_add_border_satin(
         .filter(|x| x.is_finite())
         .unwrap_or(1.8)
         .clamp(1.0, 5.0);
+    // Default 0.30 mm satin spacing for 75D/2 (60wt) thread + #11 needle.
     let spacing = op
         .get("spacing")
         .and_then(Value::as_f64)
         .filter(|x| x.is_finite())
-        .unwrap_or(0.40)
-        .clamp(0.30, 0.55);
+        .unwrap_or(0.30)
+        .clamp(0.24, 0.55);
     let color_str = op.get("color").and_then(Value::as_str).unwrap_or("");
     let segmented = op.get("segmented").and_then(Value::as_bool).unwrap_or(false)
         || color_str.eq_ignore_ascii_case("auto")
@@ -781,12 +782,13 @@ fn apply_add_stroke_path(
         .filter(|x| x.is_finite())
         .unwrap_or(if is_run { 0.6 } else { 1.6 })
         .clamp(0.4, 6.0);
+    // Default 0.30 mm satin spacing for 75D/2 (60wt) thread + #11 needle.
     let spacing = op
         .get("spacing")
         .and_then(Value::as_f64)
         .filter(|x| x.is_finite())
-        .unwrap_or(0.40)
-        .clamp(0.28, 0.65);
+        .unwrap_or(0.30)
+        .clamp(0.24, 0.65);
     let repeats = op
         .get("repeats")
         .and_then(Value::as_u64)
