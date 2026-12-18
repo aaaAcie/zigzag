@@ -615,7 +615,7 @@ fn build_planar_finalists(
         }
     }
     let _ = planar.sync();
-    let _ = unite_touching_same_color_fills(&mut planar, 6.0);
+    let _ = unite_touching_same_color_fills(&mut planar, 11.0);
 
     // Build the exact post-carve occlusion DAG:
     // Axiom: Two shapes (i < j) may swap sewing order IFF their post-carve visible
@@ -1794,10 +1794,9 @@ pub fn polish_zero_trim_routes(
         doc: Document,
         label: String,
     }
-    // Ensure large surface `blend_mm` (3-7 mm) NEVER short-circuits true buried
-    // underpathing (`fill_from_far_end` / `underpath_first`): cap pre-route blend to 0.0
-    // so the router walks a buried running stitch first and sews Tatami back over it!
-    if doc.settings.blend_mm > 1.5 {
+    // Force `blend_mm = 0.0` so NO surface-crossing shortcut can ever bypass true
+    // buried underpathing (`fill_from_far_end` / `underpath_first` / `region_tour`).
+    if doc.settings.blend_mm > 0.0 {
         doc.settings.blend_mm = 0.0;
         let _ = doc.sync();
     }
@@ -1815,7 +1814,7 @@ pub fn polish_zero_trim_routes(
     let fast_base_trims = plan_design_fast(doc, extra_mm).trim_count();
     if fast_base_trims > 3 {
         let mut united_doc = doc.clone();
-        let united_count = unite_touching_same_color_fills(&mut united_doc, 6.0);
+        let united_count = unite_touching_same_color_fills(&mut united_doc, 11.0);
         // Enable DAG-safe Patch-First Underpathing while preserving soft feathering
         // (never wipes feather to 0, never merges colors or deletes speckles, and
         // strictly guarded by the post-carve occlusion DAG + visible color conservation gate).
@@ -1940,7 +1939,7 @@ pub fn polish_zero_trim_routes(
     }
 
     let winner_label = bracket[winner_idx].label.clone();
-    let mut best_design = plans.into_iter().nth(winner_idx).unwrap();
+    let best_design = plans.into_iter().nth(winner_idx).unwrap();
     if winner_idx != 0 {
         *doc = bracket.into_iter().nth(winner_idx).unwrap().doc;
         if !winner_label.is_empty() {
@@ -1962,77 +1961,8 @@ pub fn polish_zero_trim_routes(
         );
     }
 
-    // =========================================================================
-    // Phase 3: Instant (~80 ms) Fixed-Route `blend_mm` Replay on the final winner!
-    // Reuses `best_design.sew_order` + `best_design.fill_routes` so it evaluates
-    // the exact post-router residual trims without re-running `region_tour`.
-    // =========================================================================
-    if best_design.trim_count() > 2 {
-        let base_exposed = exposed_count(&best_design);
-        let fill_rings: Vec<(&[Vec<P>], FillRule)> = doc
-            .shapes
-            .iter()
-            .filter(|s| s.params.hide != Some(true) && s.params.kind != Some(Kind::Skip))
-            .filter_map(|s| match &s.geometry {
-                Geometry::Fill { rings, rule } => Some((rings.as_slice(), *rule)),
-                _ => None,
-            })
-            .collect();
-        let inside_any_fill = |p: P| -> bool {
-            fill_rings
-                .iter()
-                .any(|(rings, rule)| crate::geom::point_inside(rings, *rule, p))
-        };
-
-        let orig_blend = doc.settings.blend_mm;
-        // First-principles cap: NEVER run 4–7 mm surface running stitches across
-        // diagonal Tatami rows! Only allow <= 1.5 mm micro-blends (indistinguishable
-        // from a single Tatami stitch); all longer travel must use buried underpathing.
-        let cands: &[f64] = &[1.5];
-        let mut winning_blend: Option<(f64, Design)> = None;
-        for &cand_b in cands {
-            if (cand_b - orig_blend).abs() < 0.2 {
-                continue;
-            }
-            let mut opt = doc.plan_options();
-            opt.blend = cand_b * 10.0;
-            opt.retrace_limit = extra_mm.clamp(0.0, 25.0) * 10.0;
-            opt.travel_route = opt.travel_route.max(opt.retrace_limit);
-            opt.region_order = Some(best_design.sew_order.clone());
-            opt.fixed_fill_routes.clone_from(&best_design.fill_routes);
-            opt.record_fill_routes = true;
-            let plan = design::plan(&doc.name, &doc.shapes, &opt);
-            let cur_best_t = winning_blend
-                .as_ref()
-                .map_or(best_design.trim_count(), |(_, d)| d.trim_count());
-            if plan.trim_count() >= cur_best_t || exposed_count(&plan) > base_exposed {
-                continue;
-            }
-            let blends_safe = plan.blends.iter().all(|path| {
-                path.windows(2).all(|seg| {
-                    let steps = (seg[0].dist(seg[1]) / 6.0).ceil().clamp(1.0, 20.0) as usize;
-                    (0..=steps).all(|k| {
-                        let q = seg[0].lerp(seg[1], k as f64 / steps as f64);
-                        inside_any_fill(q)
-                    })
-                })
-            });
-            if blends_safe {
-                winning_blend = Some((cand_b, plan));
-            }
-        }
-        if let Some((b, plan)) = winning_blend {
-            let before_t = best_design.trim_count();
-            let after_t = plan.trim_count();
-            doc.settings.blend_mm = b;
-            let _ = doc.sync();
-            best_design = plan;
-            notes.push(format!(
-                "安全藏线融合（blend={b:.1}mm，零外露跳线）：剪线 {before_t} → {after_t} 次"
-            ));
-        }
-    }
-
+    // Note: Surface `blend_mm` replay is intentionally disabled (`blend_mm = 0.0`) so
+    // 100% of travel is routed strictly by the true buried underpath engine.
     let summary = (!notes.is_empty()).then(|| notes.join("；"));
     (best_design, summary)
 }

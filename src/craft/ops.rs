@@ -4,7 +4,7 @@
 
 use crate::bezier;
 use crate::boolean::{self, PathOp};
-use crate::design::{self, PlanCache};
+use crate::design;
 use crate::document::{Document, Placement};
 use crate::geom::{Bounds, FillRule, P, Polyline};
 use crate::params::{Kind, MAX_LEAN, MIN_LEN, MIN_SPACING, parse_hex, underlay};
@@ -465,9 +465,9 @@ fn apply_recolor_merge(doc: &mut Document, op: &Value) -> Result<String, String>
         return Err("未找到匹配色号的对象".into());
     }
     let _ = doc.sync();
-    // Immediately fuse newly adjacent same-color fragments (<= 0.60 mm gap) into
-    // clean Wilcom-style unified Tatami blocks with uniform dominant stitch angle.
-    let fused = super::route::unite_touching_same_color_fills(doc, 6.0);
+    // Immediately fuse newly adjacent same-color fragments (<= 1.1 mm gap, matching
+    // the physical 3-row Tatami resolution limit) into clean unified Tatami blocks.
+    let fused = super::route::unite_touching_same_color_fills(doc, 11.0);
     if fused > 0 {
         Ok(format!(
             "将 {n} 个对象由 #{:02x}{:02x}{:02x} 并色为 #{:02x}{:02x}{:02x}，并自动熔合 {fused} 组相邻同色块（减少换线与碎针）",
@@ -1547,78 +1547,15 @@ fn convert_closed_stroke_shape_to_fill(doc: &mut Document, idx: usize) -> Result
     Ok(())
 }
 
-/// Safe `blend_mm` search that strictly checks zero extra exposed travel,
-/// zero new short sections, and all blended chords staying inside visible fills.
+/// Keep `blend_mm = 0.0` so all travel is handled strictly by the true buried
+/// underpath engine (`fill_from_far_end` / `underpath_first` / `region_tour`).
 pub fn apply_optimize_routes(doc: &mut Document) -> Result<String, String> {
-    let baseline = doc.plan();
-    let base_trims = baseline.trim_count();
-    let base_exposed = crate::checks::exposed_travel(&baseline)
-        .iter()
-        .filter(|e| e.rows >= crate::checks::EXPOSED_ROWS)
-        .count();
-
-    let fill_rings: Vec<(&[Vec<P>], FillRule)> = doc
-        .shapes
-        .iter()
-        .filter(|s| s.params.hide != Some(true) && s.params.kind != Some(Kind::Skip))
-        .filter_map(|s| match &s.geometry {
-            Geometry::Fill { rings, rule } => Some((rings.as_slice(), *rule)),
-            _ => None,
-        })
-        .collect();
-    let inside_any_fill = |p: P| -> bool {
-        fill_rings
-            .iter()
-            .any(|(rings, rule)| crate::geom::point_inside(rings, *rule, p))
-    };
-
-    let orig_blend = doc.settings.blend_mm;
-    let mut best_blend = orig_blend;
-    let mut best_trims = base_trims;
-    let mut cache = PlanCache::default();
-    let mut trial = doc.clone();
-    // Cap surface blend_mm strictly at <= 1.5 mm so surface travel never slashes
-    // across Tatami faces or short-circuits true buried underpathing (`fill_from_far_end`).
-    let candidates: &[f64] = &[0.0, 1.5];
-    for &cand in candidates {
-        if (cand - orig_blend).abs() < 0.1 {
-            continue;
-        }
-        trial.settings.blend_mm = cand;
-        let plan = trial.plan_cached(&mut cache);
-        let trims = plan.trim_count();
-        if trims >= best_trims {
-            continue;
-        }
-        let exposed = crate::checks::exposed_travel(&plan)
-            .iter()
-            .filter(|e| e.rows >= crate::checks::EXPOSED_ROWS)
-            .count();
-        if exposed > base_exposed {
-            continue;
-        }
-        let blends_safe = plan.blends.iter().all(|path| {
-            path.windows(2).all(|seg| {
-                let steps = (seg[0].dist(seg[1]) / 6.0).ceil().clamp(1.0, 20.0) as usize;
-                (0..=steps).all(|k| {
-                    let q = seg[0].lerp(seg[1], k as f64 / steps as f64);
-                    inside_any_fill(q)
-                })
-            })
-        });
-        if blends_safe {
-            best_trims = trims;
-            best_blend = cand;
-        }
-    }
-    if best_trims < base_trims {
-        doc.settings.blend_mm = best_blend;
+    if doc.settings.blend_mm > 0.0 {
+        doc.settings.blend_mm = 0.0;
         let _ = doc.sync();
-        Ok(format!(
-            "安全藏线优化：启用 blend={best_blend:.1}mm（零外露跳线），剪线 {base_trims} → {best_trims}"
-        ))
+        Ok("已关闭明面 blend_mm 旁路，交由底层埋线引擎规划零剪线走线".into())
     } else {
-        Err(format!("当前走线已达安全最优（{base_trims} 次剪线）"))
+        Err("当前已关闭明面走线旁路，将由 Stage 5 埋线引擎统一规划".into())
     }
 }
 

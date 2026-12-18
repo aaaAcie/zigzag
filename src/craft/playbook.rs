@@ -146,7 +146,7 @@ pub const CRAFT_OPS_SCHEMA_DESC: &str = r##"Reply with STRICT JSON ONLY (no mark
     //    {"op": "set_object", "indices": [0, 1], "kind": "fill"|"satin"|"run"|"contour"|"skip", "angle": 45.0, "spacing": 0.42, "len": 4.0, "feather": 1.2, "stagger": 4, "underlay": false, "satin_underlay": ["center"]|["contour"]|["center","contour"]|["contour","zigzag"]|[], "pull": 0.22, "width": 1.8, "repeats": 3, "lean": 0.0, "split": 6.5, "start": 0.25, "end": 0.75, "trim": false, "trim_before": false, "via": [[x_mm, y_mm], ...], "color": "#rrggbb"}
     //    (omit any unchanged field; pass null to clear/reset a field to fabric default)
     // 2. Document-level settings:
-    //    {"op": "set_document", "remove_overlaps": true, "blend_mm": 4.0, "connect_mm": 0.0, "over_sewn": false, "hat_order": false}
+    //    {"op": "set_document", "remove_overlaps": true, "blend_mm": 0.0, "connect_mm": 0.0, "over_sewn": false, "hat_order": false}
     // 3. Merge adjacent same-color fragments into one unified shape:
     //    {"op": "merge_objects", "indices": [3, 5, 7]}
     // 4. Delete meaningless sub-millimeter speckles (NEVER delete focal details):
